@@ -135,17 +135,30 @@ STATE_ROOT="${FLEET_MERGE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet
 # Organization rulesets need `admin:org`. An agent shell exports GH_TOKEN, which
 # does not carry it, while the stored gh credential does. So an org call that
 # fails under an ambient token is retried once without it, which makes gh fall
-# back to the keyring. Repo rulesets go straight through.
+# back to the keyring — and that is noted once, in a marker file (calls run in
+# subshells), after which every org call goes to the stored credential first.
+# Repo rulesets go straight through.
+ORG_CRED_DIR="$(mktemp -d)"
+trap 'rm -rf "$ORG_CRED_DIR"' EXIT
 gh_ruleset() {
   local a org=0 out
   for a in "$@"; do case "$a" in orgs/*) org=1 ;; esac; done
   [ "$org" = 1 ] || { gh api "$@"; return; }
   # Captured, not streamed: a refused call still prints its error body on stdout,
   # and that must not precede the retry's real answer.
-  if out="$(gh api "$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
-  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
-    echo "fleet-merge: org call failed under $TOKEN_SRC; retrying on the stored gh credential" >&2
+  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] && [ -e "$ORG_CRED_DIR/stored-first" ]; then
     if out="$(env -u GH_TOKEN -u GITHUB_TOKEN gh api "$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
+  else
+    if out="$(gh api "$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
+    if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+      if out="$(env -u GH_TOKEN -u GITHUB_TOKEN gh api "$@" 2>/dev/null)"; then
+        if [ ! -e "$ORG_CRED_DIR/stored-first" ]; then
+          : > "$ORG_CRED_DIR/stored-first"
+          echo "fleet-merge: $TOKEN_SRC cannot reach the org rulesets (no admin:org); using the stored gh credential for them" >&2
+        fi
+        printf '%s\n' "$out"; return 0
+      fi
+    fi
   fi
   echo "fleet-merge: org ruleset call failed (tried $TOKEN_SRC, then the stored gh credential). GitHub answers 404 for an org ruleset the token cannot see, so this means the token lacks admin:org, not that the ruleset is absent. Set FLEET_MERGE_GH_TOKEN to a credential with admin:org." >&2
   return 1
@@ -437,7 +450,7 @@ restore() {
   LIFTED=()
   return "$rc"
 }
-trap 'restore; rm -rf "$WORK"' EXIT
+trap 'restore; rm -rf "$WORK" "$ORG_CRED_DIR"' EXIT
 
 for t in "${targets[@]+"${targets[@]}"}"; do
   src="${t%%	*}"; id="${t##*	}"

@@ -242,6 +242,8 @@ verdict '.'; : > "$TMP/calls"; rm -f "$TMP"/state-*.json
 OUT="$(PATH="$TMP/bin:$PATH" STUB_LOG="$TMP/calls" STUB_DIR="$TMP" STUB_HEAD="$HEAD" STUB_ORG_KEYRING_ONLY=1 \
   BASH_ENV=/dev/null GH_TOKEN=ambient GITHUB_TOKEN=ambient "$FM" 7 --repo o/r --verdict "$TMP/verdict.json" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ok "merges although the ambient token lacks admin:org" || bad "rc=$RC $OUT"
+[ "$(grep -c 'cannot reach the org rulesets' <<<"$OUT")" = 1 ] && ! grep -q 'retrying on the stored' <<<"$OUT" \
+  && ok "the ambient-token fallback is logged once per merge, not once per ruleset call" || bad "fallback log lines: $OUT"
 [ "$(jq -c .bypass_actors "$TMP/state-22.json")" = '[]' ] && ok "and the org ruleset is restored" || bad "not restored: $(cat "$TMP"/state-22.json 2>&1)"
 OUT="$(PATH="$TMP/bin:$PATH" STUB_LOG="$TMP/calls" STUB_DIR="$TMP" STUB_HEAD="$HEAD" STUB_ORG_KEYRING_ONLY=1 \
   "$FM" 7 --repo o/r --verdict "$TMP/verdict.json" --dry-run 2>&1)"; RC=$?
