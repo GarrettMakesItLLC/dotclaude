@@ -130,12 +130,14 @@ escape() {
 # the message-scrubbed string — so a quoted argument like `rm -rf "$HOME"` is
 # still caught. Requires a recursive flag (-r/-R/-rf/... in any order, or
 # --recursive) AND a dangerous path argument. Allowed by design: relative paths
-# (node_modules, dist, .worktrees/x), /tmp/..., deeper project paths.
+# (node_modules, dist, .worktrees/x), /tmp/..., deeper project paths. A home
+# directory is judged by depth: /home, /home/<user> and /home/<user>/<dir> are
+# blocked; a path below that (a worktree's node_modules) is a project path.
 # Trade-off: a commit MESSAGE that literally contains `rm -rf /` could trip this
 # (quote chars are stripped, not the whole span) — rare, and recoverable with
 # the ! prefix; blocking an accidental home/root wipe is worth that.
 nq="$(printf '%s' "$cmd" | tr -d "\"'")"
-if printf '%s' "$nq" | grep -Eq '(^|[^[:alnum:]_./-])rm[[:space:]]+((-[a-zA-Z]+|--[a-z-]+|--)[[:space:]]+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)([[:space:]]+(-[a-zA-Z]+|--[a-z-]+|--))*[[:space:]]+(/([[:space:]]|$|\*)|/(home|root|usr|etc|var|bin|sbin|lib|lib64|opt|boot|sys|proc|dev|Users)([[:space:]/]|$)|~([[:space:]/*]|$)|\$\{?HOME\}?([[:space:]/*]|$)|\.\.([[:space:]/]|$))'; then
+if printf '%s' "$nq" | grep -Eq '(^|[^[:alnum:]_./-])rm[[:space:]]+((-[a-zA-Z]+|--[a-z-]+|--)[[:space:]]+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)([[:space:]]+(-[a-zA-Z]+|--[a-z-]+|--))*[[:space:]]+(/([[:space:]]|$|\*)|/(root|usr|etc|var|bin|sbin|lib|lib64|opt|boot|sys|proc|dev)([[:space:]/]|$)|/(home|Users)(/[^/[:space:]]+(/[^/[:space:]]+)?)?(/\*)?/?([[:space:]]|$)|~([[:space:]/*]|$)|\$\{?HOME\}?([[:space:]/*]|$)|\.\.([[:space:]/]|$))'; then
   block "recursive delete targeting a root / home / system / parent path. Delete specific project subpaths (relative, or under /tmp) explicitly instead."
 fi
 
