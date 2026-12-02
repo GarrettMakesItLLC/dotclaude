@@ -69,6 +69,12 @@ check_sql 2 "$new" "SET LOCAL lock_timeout = '5s'; CREATE INDEX CONCURRENTLY \"U
 check_sql 2 "$new" "SET LOCAL lock_timeout = '5s'; ALTER TABLE \"User\" ADD COLUMN \"x\" TEXT NOT NULL;"
 check_sql 0 "$new" "BEGIN; SET LOCAL lock_timeout = '5s'; ALTER TABLE \"User\" ADD COLUMN \"x\" TEXT NOT NULL DEFAULT 'a'; COMMIT;"
 check_sql 2 "$new" "SET LOCAL lock_timeout = '5s'; ALTER TABLE \"User\" ALTER COLUMN \"x\" SET NOT NULL;"
+# ...but SET NOT NULL after a validated CHECK (col IS NOT NULL) in an earlier migration is the sanctioned path.
+mkdir -p "$M/20260103093722_ck_added" "$M/20260104093722_ck_validated"
+echo 'ALTER TABLE "User" ADD CONSTRAINT "c" CHECK ("x" IS NOT NULL) NOT VALID;' >"$M/20260103093722_ck_added/migration.sql"
+echo 'ALTER TABLE "User" VALIDATE CONSTRAINT "c";' >"$M/20260104093722_ck_validated/migration.sql"
+snn="BEGIN; SET LOCAL lock_timeout = '5s'; ALTER TABLE \"User\" ALTER COLUMN \"x\" SET NOT NULL; COMMIT;"
+check_sql 0 "$M/${past}_ck_set/migration.sql" "$snn"
 check_sql 2 "$new" "ALTER TYPE \"Role\" ADD VALUE 'ADMIN'; UPDATE \"User\" SET \"role\" = 'ADMIN';"
 # A plain foreign key is Prisma's own output; the hook does not apply CI's opt-in strict rule.
 check_sql 0 "$new" "BEGIN; SET LOCAL lock_timeout = '5s'; ALTER TABLE \"Post\" ADD CONSTRAINT \"f\" FOREIGN KEY (\"u\") REFERENCES \"User\"(\"id\"); COMMIT;"

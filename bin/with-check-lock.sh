@@ -123,7 +123,7 @@ fi
 
 # Every knob answers to CHECK_<X> first, then <PREFIX>_CHECK_<X>.
 for _knob in SLOTS LOCK_DIR LOCK_HELD TIMEOUT REPORT_SECS NARROWED_TIMEOUT IDLE_STALL_SECS \
-  MAX_LOAD MIN_AVAIL_MB MEM_WAIT; do
+  MAX_LOAD MIN_AVAIL_MB MEM_WAIT NEED_MB; do
   _generic="CHECK_$_knob"
   _prefixed="${ENV_PREFIX:+${ENV_PREFIX}_CHECK_$_knob}"
   if [ -z "${!_generic:-}" ] && [ -n "$_prefixed" ] && [ -n "${!_prefixed:-}" ]; then
@@ -221,6 +221,22 @@ default_heap_mb() {
   [ "$per" -gt 6144 ] && per=6144
   echo "$per"
 }
+
+# The heap ceiling the CALLER pinned, before the derived default below fills one in:
+# the memory-floor gate reads it as the check's own estimate of what it needs
+# (`check_need_mb`). The derived default is deliberately not an estimate: it is a cap
+# sized for the worst check, not what a lint-staged eslint run takes.
+caller_heap_mb=""
+for _a in "${NODE_OPTIONS:-}" "$@"; do
+  case "$_a" in
+    *--max-old-space-size=*)
+      _v="${_a#*--max-old-space-size=}"
+      _v="${_v%%[!0-9]*}"
+      [ -z "$_v" ] || caller_heap_mb="$_v"
+      ;;
+  esac
+done
+unset _a _v
 
 case "${NODE_OPTIONS:-}" in
   *--max-old-space-size=*) ;;
@@ -731,8 +747,26 @@ max_load="${CHECK_MAX_LOAD:-$(default_max_load)}"
 #
 # 1.5 GiB sits just above the ~1 GB available at the observed kill, and a single
 # `tsc` project or eslint program peaks past 1 GB with the OS needing the rest.
-# `CHECK_MIN_AVAIL_MB` retunes it; `0` disables the gate.
+# `CHECK_MIN_AVAIL_MB` retunes it; `0` disables the gate. `CHECK_NEED_MB` adds a
+# heavy check's own need to the reserve (below).
 min_avail_mb="${CHECK_MIN_AVAIL_MB:-1536}"
+
+# What THIS check needs on top of that reserve (MemAvailable must cover both before
+# it is admitted). The reserve alone admitted a 5 GB `tsc` into 5.9 GB available
+# beside another worktree's 4.9 GB one, and the kernel killed it twice. A check
+# that is heavy says so: `CHECK_NEED_MB` (or `<PREFIX>_CHECK_NEED_MB`), else the
+# `--max-old-space-size` the caller pinned in NODE_OPTIONS or on the command line,
+# else 0 and only the reserve applies. Like the reserve, the hold is bounded by
+# CHECK_MEM_WAIT, so a need the box can never offer delays, never wedges. Not a hard bound: a command whose heap is set inside a script the
+# wrapper cannot see (a `package.json` task under turbo) must declare it.
+need_mb="${CHECK_NEED_MB:-${caller_heap_mb:-0}}"
+case "$need_mb" in '' | *[!0-9]*) need_mb=0 ;; esac
+floor_mb="$min_avail_mb"
+need_note=""
+if [ "$min_avail_mb" -gt 0 ] && [ "$need_mb" -gt 0 ]; then
+  floor_mb=$((min_avail_mb + need_mb))
+  need_note=" (${need_mb}MB this check needs on top of ${min_avail_mb}MB reserve)"
+fi
 
 # How long the floor may hold before it yields. Well under CHECK_TIMEOUT on
 # purpose: the wait budget belongs to slot contention, which clears, not to a
@@ -790,15 +824,15 @@ while :; do
     avail="$(available_mb)"
   fi
 
-  if [ "$avail" -ge 0 ] && [ "$avail" -lt "$min_avail_mb" ]; then
+  if [ "$avail" -ge 0 ] && [ "$avail" -lt "$floor_mb" ]; then
     if [ -z "$mem_held" ]; then
       mem_held="$(now)"
-      echo "⏳ only ${avail}MB of memory is available, under the ${min_avail_mb}MB floor — holding every check until it frees (this is memory pressure, not CPU, and it may be processes outside this lock)."
+      echo "⏳ only ${avail}MB of memory is available, under the ${floor_mb}MB floor${need_note} — holding every check until it frees (this is memory pressure, not CPU, and it may be processes outside this lock)."
     fi
     if [ "$(($(now) - mem_held))" -lt "$mem_wait_secs" ]; then
       admitted=0
     elif [ -z "$mem_yielded" ]; then
-      echo "⚠ memory has been under the ${min_avail_mb}MB floor for $(human "$mem_wait_secs") — proceeding anyway on $admitted slot(s). If this check dies with 137 or a bare 'Killed', that is the box, not your diff."
+      echo "⚠ memory has been under the ${floor_mb}MB floor for $(human "$mem_wait_secs") — proceeding anyway on $admitted slot(s). If this check dies with 137 or a bare 'Killed', that is the box, not your diff."
       mem_yielded=1
     fi
   elif [ -n "$mem_held" ]; then
@@ -875,7 +909,7 @@ while :; do
   fi
   if [ "$waited" -ge "$next_report" ]; then
     if [ "$admitted" -eq 0 ]; then
-      echo "⏳ with-check-lock: waiting $(human "$waited") — ${avail}MB available, under the ${min_avail_mb}MB memory floor. No slot was taken; running now would risk an OOM kill."
+      echo "⏳ with-check-lock: waiting $(human "$waited") — ${avail}MB available, under the ${floor_mb}MB memory floor${need_note}. No slot was taken; running now would risk an OOM kill."
     else
       echo "⏳ with-check-lock: waiting $(human "$waited") — all $admitted check slots busy:"
       readers "$admitted"
@@ -885,7 +919,7 @@ while :; do
   fi
   if [ "$lock_timeout" -gt 0 ] && [ "$waited" -ge "$deadline" ]; then
     if [ "$admitted" -eq 0 ]; then
-      give_up "$waited" "  Available memory stayed under the ${min_avail_mb}MB floor (${avail}MB now).
+      give_up "$waited" "  Available memory stayed under the ${floor_mb}MB floor (${avail}MB now).
   This is box-wide memory pressure — check \`free -h\` and \`ps aux --sort=-%mem\`; processes
   that never go through this wrapper count against the same RAM."
     elif [ -n "$load_narrowed" ]; then

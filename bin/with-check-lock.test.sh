@@ -180,6 +180,23 @@ out="$(CHECK_MIN_AVAIL_MB=1 "$LOCK" true 2>&1)"
 grep -q 'memory floor' <<<"$out" && bad "floor fired above it: $out" || ok "silent above the floor"
 out="$(CHECK_MIN_AVAIL_MB=0 "$LOCK" true 2>&1)"
 grep -q 'memory floor' <<<"$out" && bad "0 did not disable the floor" || ok "0 disables the floor"
+# A heavy check's need is added to the reserve: available memory that clears the reserve
+# alone is not enough to admit a check that says it needs more.
+out="$(CHECK_MIN_AVAIL_MB=1 CHECK_NEED_MB=99999999 CHECK_MEM_WAIT=600 CHECK_TIMEOUT=4 CHECK_REPORT_SECS=2 "$LOCK" echo THE-COMMAND-RAN 2>&1)"; rc=$?
+[ "$rc" = 75 ] && ! grep -q THE-COMMAND-RAN <<<"$out" && grep -q 'this check needs' <<<"$out" \
+  && ok "a declared CHECK_NEED_MB the box cannot offer holds admission and names the need" || bad "rc=$rc $out"
+out="$(CHECK_MIN_AVAIL_MB=1 NODE_OPTIONS=--max-old-space-size=99999999 CHECK_MEM_WAIT=600 CHECK_TIMEOUT=4 CHECK_REPORT_SECS=2 "$LOCK" echo THE-COMMAND-RAN 2>&1)"; rc=$?
+[ "$rc" = 75 ] && ! grep -q THE-COMMAND-RAN <<<"$out" \
+  && ok "the caller's own NODE_OPTIONS heap pin is read as the need" || bad "rc=$rc $out"
+out="$(CHECK_MIN_AVAIL_MB=1 CHECK_MEM_WAIT=600 CHECK_TIMEOUT=4 CHECK_REPORT_SECS=2 "$LOCK" echo --max-old-space-size=99999999 THE-COMMAND-RAN 2>&1)"; rc=$?
+[ "$rc" = 75 ] && ! grep -q THE-COMMAND-RAN <<<"$out" \
+  && ok "a --max-old-space-size on the command line is read as the need" || bad "rc=$rc $out"
+out="$(CHECK_MIN_AVAIL_MB=1 CHECK_NEED_MB=1 CHECK_TIMEOUT=4 "$LOCK" echo THE-COMMAND-RAN 2>&1)"; rc=$?
+[ "$rc" = 0 ] && grep -q THE-COMMAND-RAN <<<"$out" && ok "a need the box can offer is admitted" || bad "rc=$rc $out"
+out="$(CHECK_MIN_AVAIL_MB=1 CHECK_NEED_MB=99999999 CHECK_MEM_WAIT=2 CHECK_TIMEOUT=60 CHECK_REPORT_SECS=30 "$LOCK" echo THE-COMMAND-RAN 2>&1)"; rc=$?
+[ "$rc" = 0 ] && grep -q 'proceeding anyway' <<<"$out" && ok "a need the box never offers still yields after CHECK_MEM_WAIT" || bad "rc=$rc $out"
+out="$(CHECK_MIN_AVAIL_MB=0 CHECK_NEED_MB=99999999 CHECK_TIMEOUT=4 "$LOCK" echo THE-COMMAND-RAN 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "CHECK_MIN_AVAIL_MB=0 disables the need gate too" || bad "rc=$rc $out"
 printf 'MemTotal: 16000000 kB\nMemFree: 10240 kB\nMemAvailable: 5242880 kB\n' >"$TMP/meminfo"
 got="$(fn_run available_mb "$TMP/meminfo")"
 [ "$got" = 5120 ] && ok "reads MemAvailable, not MemFree" || bad "available_mb gave $got"
@@ -277,15 +294,18 @@ grep -q 'all 1 check slots busy' <<<"$out" && grep -q 'slot 1:' <<<"$out" && ! g
 kill -TERM "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
 newlock
 fifo="$TMP/fifo"; mkdir -p "$fifo"
-CHECK_SLOTS=1 "$LOCK" sleep 2 >/dev/null 2>&1 & hp=$!
+CHECK_SLOTS=1 "$LOCK" sleep 3 >/dev/null 2>&1 & hp=$!
 wait_stamp "$CHECK_LOCK_DIR/check.1.info" "$hp"
 CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/a' 0.5" >"$fifo/a.out" 2>&1 & ap=$!
-sleep 1
+# The newcomer starts only once the first waiter is demonstrably queued (its first
+# heartbeat), never after a fixed sleep a loaded box can overrun.
+for _ in $(seq 1 150); do grep -q 'waiting' "$fifo/a.out" 2>/dev/null && break; sleep 0.1; done
+grep -q 'waiting' "$fifo/a.out" || bad "the first waiter never queued"
 CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/b' 0.1" >/dev/null 2>&1 & bp=$!
 wait "$hp" "$ap" "$bp"
 [ "$(cat "$fifo/b.start")" -ge "$(cat "$fifo/a.end")" ] && ok "a narrowed semaphore admits waiters in arrival order" || bad "the newcomer ran ahead of the queued waiter"
 beats="$(grep -c 'waiting' "$fifo/a.out")"
-[ "$beats" -le 3 ] && ok "no spinning: $beats heartbeat(s) for a ~1s wait" || bad "$beats heartbeats for a ~1s wait"
+[ "$beats" -le 5 ] && ok "no spinning: $beats heartbeat(s) for a ~2s wait" || bad "$beats heartbeats for a ~2s wait"
 
 echo "with-check-lock: a wall-clock jump mid-wait does not cause an early give-up"
 newlock

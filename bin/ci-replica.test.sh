@@ -322,6 +322,16 @@ OUT="$(CI_REPLICA_BOOTSTRAP_WAIT=30 "$CIR" --repo-root "$ROOT" --log-dir "$TMP/l
   && ok "a run waits for the bootstrap, then proceeds" || bad "did not wait then run: rc=$RC $OUT"
 rm -f "$ROOT/.git/worktree-bootstrap.log" "$ROOT/.git/worktree-bootstrap.rc"
 
+echo "ci-replica: a command that reads stdin cannot truncate the job list"
+run '{"version":1,"jobs":[
+  {"name":"eats-stdin","commands":["cat >/dev/null","false"]},
+  {"name":"after","commands":["true"]}
+]}'
+[ "$RC" = 1 ] && grep -qE 'FAIL +eats-stdin' <<<"$OUT" \
+  && ok "the command after a stdin reader still runs and fails the job" || bad "stdin reader truncated the job: rc=$RC $OUT"
+grep -qE 'PASS +after' <<<"$OUT" \
+  && ok "the next job still runs after a stdin reader" || bad "stdin reader ate the job list: $OUT"
+
 echo "ci-replica: the shipped example manifest is valid"
 EXAMPLE="$(cd "$HERE/.." && pwd)/skills/operating-a-fleet/references/ci-replica.example.json"
 if [ -f "$EXAMPLE" ]; then
