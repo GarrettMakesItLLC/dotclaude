@@ -52,6 +52,10 @@ echo 'DATABASE_URL=live' >"$R/.env"
 cat >"$R/install-stub.sh" <<'S'
 if [ -f "$MAIN_TREE/FAIL_ONCE" ]; then rm -f "$MAIN_TREE/FAIL_ONCE"; exit 1; fi
 echo "held=${CHECK_LOCK_HELD:-} token=${NODE_AUTH_TOKEN:-}" >>"$MAIN_TREE/install.log"
+if [ -n "${NPM_CONFIG_USERCONFIG:-}" ]; then
+  { grep -c '^allow-scripts' "$NPM_CONFIG_USERCONFIG" || true; grep -c '^//npm.pkg.github.com/:_authToken' "$NPM_CONFIG_USERCONFIG" || true; } | paste -sd' ' >"$MAIN_TREE/npmrc.log"
+  echo "$NPM_CONFIG_USERCONFIG" >"$MAIN_TREE/npmrc.path"
+fi
 mkdir -p node_modules/lodash
 [ -f "$MAIN_TREE/NO_SCOPE" ] || mkdir -p node_modules/@gmi/x
 S
@@ -69,6 +73,16 @@ run --check "$W"
 rm -rf "$W/node_modules/@gmi"
 run --check "$W"
 [ "$RC" = 1 ] && grep -q '@gmi' <<<"$OUT" && ok "--check names a missing scope" || bad "--check rc=$RC $OUT"
+
+printf 'allow-scripts=esbuild\n//npm.pkg.github.com/:_authToken=secret\n' >"$HOME/.npmrc"
+rm -rf "$W/node_modules"; rm -f "$R/npmrc.log"
+run "$W"
+[ "$RC" = 0 ] && [ "$(cat "$R/npmrc.log" 2>/dev/null)" = "0 1" ] && ok "install sees a userconfig without allow-scripts but with the auth line" || bad "userconfig: rc=$RC $(cat "$R/npmrc.log" 2>&1) $OUT"
+[ ! -e "$(cat "$R/npmrc.path")" ] && grep -q '^allow-scripts=esbuild' "$HOME/.npmrc" && ok "temp userconfig removed; ~/.npmrc untouched" || bad "userconfig cleanup"
+! grep -q 'secret' <<<"$OUT" && ok "no credential printed" || bad "credential printed"
+rm -f "$HOME/.npmrc" "$R/npmrc.log"
+rm -rf "$W/node_modules"; run "$W"
+[ "$RC" = 0 ] && [ ! -e "$R/npmrc.log" ] && ok "no allow-scripts: userconfig left alone" || bad "plain: rc=$RC"
 
 touch "$R/FAIL_ONCE"; : >"$R/install.log"
 run "$W"

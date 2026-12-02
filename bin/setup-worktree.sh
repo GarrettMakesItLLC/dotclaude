@@ -195,12 +195,27 @@ if [ "$strategy" = install ]; then
   # A leftover workspace link farm makes npm abort with EEXIST on its own links.
   [ -z "$scope" ] || rm -rf "${target:?}/node_modules/$scope"
 
+  # npm 11 refuses a project-scoped install (EALLOWSCRIPTS) when the user npmrc
+  # sets `allow-scripts`; npm 10 and 12 accept it, and the policy is wanted for
+  # global installs. Install under a private copy of the user npmrc minus that
+  # key, so auth and registry lines still apply and ~/.npmrc is never edited.
   do_install() {
-    if [ -x "$LOCK" ]; then
-      (cd "$target" && "$LOCK" --writer sh -c "$install_cmd")
-    else
-      (cd "$target" && sh -c "$install_cmd")
+    local src="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}" cfg="" rc
+    if [ -f "$src" ] && grep -qiE '^[[:space:]]*allow[-_]scripts[[:space:]]*=' "$src" 2>/dev/null; then
+      cfg="$(umask 077 && mktemp "${TMPDIR:-/tmp}/npmrc.XXXXXX")" || cfg=""
+      if [ -n "$cfg" ]; then
+        grep -viE '^[[:space:]]*allow[-_]scripts[[:space:]]*=' "$src" >"$cfg" || true
+        say "user npmrc sets allow-scripts (npm 11 rejects it in project installs) — installing with a copy that omits it"
+      fi
     fi
+    (
+      [ -z "$cfg" ] || export NPM_CONFIG_USERCONFIG="$cfg"
+      cd "$target" || exit 1
+      if [ -x "$LOCK" ]; then "$LOCK" --writer sh -c "$install_cmd"; else sh -c "$install_cmd"; fi
+    )
+    rc=$?
+    [ -z "$cfg" ] || rm -f "$cfg"
+    return "$rc"
   }
   # An install command that is not `npm ci` (a pinned `npx npm@11 install`, say)
   # can rewrite a tracked lockfile in a different npm's shape, which dirties a
