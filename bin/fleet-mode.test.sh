@@ -340,6 +340,23 @@ fresh; marker -
 out="$(FLEET_MODE_RUNS_JSON="$TMP/refused.json" "$CLI" probe --dir "$TMP/wt")"
 want "worktree" "GarrettMakesItLLC/fixture" "$out"
 
+# --- 15. --repo names a repo; the action may be omitted ---------------------
+# From a directory with no GitHub origin, and from a checkout of a different repo,
+# `--repo` is the repo asked about and the checkout's own marker does not apply.
+fresh
+mkdir -p "$REPO/.claude"
+printf '{"mode":"degraded","issue":"#1"}' > "$REPO/.claude/fleet-mode.json"
+rc=0; out="$(FLEET_MODE_RUNS_JSON="$TMP/refused.json" "$CLI" --repo other/named --dir "$BARE" --json 2>&1)" || rc=$?
+[ "$rc" = 0 ] || { echo "FAIL (--repo, no action): exit $rc: $out"; fail=1; }
+want "--repo without an action" '"repo": "other/named"' "$out"
+rc=0; out="$(FLEET_MODE_RUNS_JSON="$TMP/refused.json" "$CLI" status --repo other/named --dir "$REPO" 2>&1)" || rc=$?
+[ "$rc" = 0 ] || { echo "FAIL (--repo foreign): exit $rc: $out"; fail=1; }
+want "--repo foreign" "other/named" "$out"
+wantnot "--repo foreign ignores the checkout's marker" "degraded mode is declared" "$out"
+rm -f "$REPO/.claude/fleet-mode.json"
+rc=0; "$CLI" --help >/dev/null 2>&1 || rc=$?
+[ "$rc" = 0 ] || { echo "FAIL (--help first): exit $rc"; fail=1; }
+
 if [ "$fail" = 0 ]; then
   echo "fleet-mode: all cases passed"
 fi

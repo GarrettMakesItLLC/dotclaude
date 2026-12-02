@@ -455,9 +455,13 @@ describe("pr_auto_merge", () => {
     autoMerge?: { enabledAt: string; mergeMethod: string } | null;
     mergeStateStatus?: string;
     mutationError?: string;
+    /** Outcome of the enqueuePullRequest mutation; default: the branch has no queue. */
+    enqueue?: "ok" | "error";
+    onEnqueue?: () => void;
     onMutation?: (vars: Record<string, unknown>, query: string) => void;
-  }) =>
-    async (url: string, init: { method?: string; body?: string }) => {
+  }) => {
+    let enqueued = false;
+    return async (url: string, init: { method?: string; body?: string }) => {
       if ((init.method === undefined || init.method === "GET") && url.endsWith("/pulls/42")) {
         return makeResponse({ status: 200, body: { node_id: "PR_kwabc123" } });
       }
@@ -476,15 +480,25 @@ describe("pr_auto_merge", () => {
             body: { data: { enablePullRequestAutoMerge: { clientMutationId: null } } },
           });
         }
+        if (parsed.query.includes("enqueuePullRequest")) {
+          opts.onEnqueue?.();
+          if (opts.enqueue === "ok") {
+            enqueued = true;
+            return makeResponse({ status: 200, body: { data: { enqueuePullRequest: { mergeQueueEntry: { state: "QUEUED", position: 1 } } } } });
+          }
+          return makeResponse({ status: 200, body: { errors: [{ message: "Pull request is not in a merge queue branch" }] } });
+        }
         return makeResponse({
           status: 200,
           body: {
             data: {
               repository: {
                 pullRequest: {
-                  isInMergeQueue: opts.queued ?? false,
+                  state: "OPEN",
+                  isInMergeQueue: (opts.queued ?? false) || enqueued,
                   mergeStateStatus: opts.mergeStateStatus ?? "CLEAN",
                   autoMergeRequest: opts.autoMerge ?? null,
+                  mergeQueueEntry: (opts.queued ?? false) || enqueued ? { state: "QUEUED", position: 1 } : null,
                 },
               },
             },
@@ -493,12 +507,14 @@ describe("pr_auto_merge", () => {
       }
       return makeResponse({ status: 500 });
     };
+  };
 
   it("resolves the node_id via REST, sends the mutation, then reads back the armed state", async () => {
     let mutationVariables: Record<string, unknown> | undefined;
     fetchMock.mockImplementation(
       respond({
         autoMerge: { enabledAt: "2026-09-05T12:00:00Z", mergeMethod: "SQUASH" },
+        mergeStateStatus: "BLOCKED",
         onMutation: (v) => {
           mutationVariables = v;
         },
@@ -533,6 +549,64 @@ describe("pr_auto_merge", () => {
     expect(body.in_merge_queue).toBe(true);
     expect(body.auto_merge_request).toBeNull();
     expect(body).not.toHaveProperty("_warnings");
+  });
+
+  it("enqueues a CLEAN PR on a merge-queue branch and reports the queue entry (#588)", async () => {
+    let enqueueCalls = 0;
+    fetchMock.mockImplementation(
+      respond({
+        autoMerge: { enabledAt: "2026-10-20T13:50:31Z", mergeMethod: "MERGE" },
+        mergeStateStatus: "CLEAN",
+        enqueue: "ok",
+        onEnqueue: () => {
+          enqueueCalls += 1;
+        },
+      }),
+    );
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "merge" });
+
+    const body = JSON.parse(res.content[0].text);
+    expect(enqueueCalls).toBe(1);
+    expect(body.armed).toBe(true);
+    expect(body.in_merge_queue).toBe(true);
+    expect(body.merge_queue_entry).toEqual({ state: "QUEUED", position: 1 });
+    expect(body).not.toHaveProperty("_warnings");
+  });
+
+  it("does not report armed for a CLEAN PR with a stale auto-merge request that cannot be enqueued (#588)", async () => {
+    fetchMock.mockImplementation(
+      respond({
+        autoMerge: { enabledAt: "2026-10-20T13:50:31Z", mergeMethod: "MERGE" },
+        mergeStateStatus: "CLEAN",
+        enqueue: "error",
+      }),
+    );
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "merge" });
+
+    const body = JSON.parse(res.content[0].text);
+    expect(body.armed).toBe(false);
+    expect(body.in_merge_queue).toBe(false);
+    expect(body._warnings[0]).toMatch(/CLEAN/);
+    expect(body._warnings[0]).toMatch(/enqueue failed: .*merge queue/);
+  });
+
+  it("does not try to enqueue while checks are still running", async () => {
+    let enqueueCalls = 0;
+    fetchMock.mockImplementation(
+      respond({
+        autoMerge: { enabledAt: "2026-10-20T13:50:31Z", mergeMethod: "MERGE" },
+        mergeStateStatus: "BLOCKED",
+        onEnqueue: () => {
+          enqueueCalls += 1;
+        },
+      }),
+    );
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "merge" });
+    expect(enqueueCalls).toBe(0);
+    expect(JSON.parse(res.content[0].text).armed).toBe(true);
   });
 
   it("warns instead of claiming success when the mutation no-ops", async () => {

@@ -116,7 +116,10 @@ Pull requests:
   `commit_title?`, `commit_message?`), optionally deleting the head branch
   afterward (`delete_branch?`; refuses `main`/`master`).
 - `pr_auto_merge` — enable auto-merge (`method?`, default `squash`) via the
-  `enablePullRequestAutoMerge` GraphQL mutation directly. Prefer this over
+  `enablePullRequestAutoMerge` GraphQL mutation directly, then read the state
+  back: a `CLEAN` PR that is not queued is enqueued (`enqueuePullRequest`), and
+  `armed` is true only when the PR is queued, merged, or waiting on checks with
+  an auto-merge request. Prefer this over
   `gh pr merge --auto --squash`: that CLI subcommand issues extra GraphQL
   calls beyond the single mutation this tool sends, and trips GitHub's
   secondary rate limit under concurrent-agent load in a way a lone mutation

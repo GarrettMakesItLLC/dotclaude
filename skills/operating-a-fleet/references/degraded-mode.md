@@ -49,7 +49,10 @@ once, merged once.
    latest PASS or FAIL row across the files, by the row's finish time, FAIL winning a tie: a later
    FAIL overrides an earlier PASS and refuses, a later PASS clears an earlier FAIL. NOT-RUN rows never
    cover a job. The merge output and the verdict comment name the file and machine behind each job's
-   result. It then lifts every merge-gating ruleset on the base
+   result. A promotion whose head changes the manifest alongside the code a command checks cannot pass
+   the base's manifest; add `--accept-head-manifest` and a verdict that ran the head's manifest is accepted
+   when the two differ only in `commands`/`expect*` of jobs present in both (see `ci-replica-manifest.md`).
+   It then lifts every merge-gating ruleset on the base
    (repo and org), merges pinned to that SHA, and restores and reads back each ruleset's
    `bypass_actors`, restoring even when the merge fails. Each lift is also a durable record under
    `${XDG_STATE_HOME:-~/.local/state}/fleet-merge/<owner>-<repo>/` (before-state, pid, PR, time), because
@@ -68,7 +71,7 @@ once, merged once.
    whose union covers the set.
 
 8. **Reconcile.** `fleet-reconcile.sh --pr <N> --apply`, then release the lease. The wave is not
-   over until the tracker matches the code.
+   over until the tracker matches the code. It deletes a closed issue's lock branch only when every commit on it is in the merged work (an ancestor of the merge or PR head, or identical content on it); a lock branch holding commits from a closed, unmerged PR is kept and reported.
 
 ## Leaving degraded mode: repay what the window owes
 

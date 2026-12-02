@@ -196,6 +196,13 @@ ordered by the row's `finishedAt` (else the file's), FAIL winning a tie. NOT-RUN
 job and never override a result. The merge refuses on any effective FAIL and on any local job with no
 effective PASS, naming it, unless `--allow-not-run` excuses it.
 
+A promotion whose head changes the manifest together with the code a command checks cannot pass the
+base's manifest. `--accept-head-manifest` lets the verdict carry the head's hash instead, only when
+the two manifests differ solely in `commands` and `expect*` fields of jobs present in both: no job
+added or removed, no other field changed (`local`, `needsDataPlane`, `requiresEnv`, ...), and no job
+whose commands the head emptied. The job list still comes from the base, and the published comment
+records both hashes. Any other difference refuses.
+
 An `over budget` flag is ambiguous on its own: over budget when run **alone** is structural, over
 budget only **in-suite** is contention from sibling agents. Re-run the one job with `--job <name>`
 before treating it as a finding.

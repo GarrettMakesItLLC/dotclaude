@@ -26,6 +26,15 @@
 #                       the base's: run `ci-replica.sh --manifest <base's copy>` on
 #                       the head, and the new job list gates the PRs after it lands.
 #
+# A promotion whose head changes the manifest alongside the code it measures (a
+# command's grep follows a renamed message) cannot pass the base's manifest. With
+# --accept-head-manifest the verdict may instead carry the HEAD's manifest hash,
+# but only when the manifest diff between base and head is confined to command
+# strings and `expect*` fields of jobs present in both: the same jobs, the same
+# `local`/`needsDataPlane`/`requiresEnv`/every other field, and no job whose
+# commands the head emptied. The job list still comes from the base, and the
+# published comment records both hashes. Any other change refuses as before.
+#
 # Several --verdict files (full or --job runs, e.g. one machine with /dev/kvm for
 # `native` and another for the rest) authorize together only when:
 #
@@ -94,12 +103,12 @@
 # Exit: 0 merged (or dry-run clean), 1 refused, 2 usage, 3 merge or restore failed.
 set -uo pipefail
 
-usage() { sed -n '2,94p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,105p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "fleet-merge: $*" >&2; exit 2; }
 refuse() { echo "fleet-merge: REFUSED — $*" >&2; exit 1; }
 
 PR="" REPO="" MANIFEST_PATH=".claude/ci-replica.json" METHOD="" TITLE="" DRY=0 ACTION=merge
-ALLOW=() VERDICTS=()
+ALLOW=() VERDICTS=() ACCEPT_HEAD_MANIFEST=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage ;;
@@ -107,6 +116,7 @@ while [ $# -gt 0 ]; do
     --repo) REPO="${2:-}"; shift 2 ;;
     --manifest-path) MANIFEST_PATH="${2:-}"; shift 2 ;;
     --allow-not-run) ALLOW+=("${2:-}"); shift 2 ;;
+    --accept-head-manifest) ACCEPT_HEAD_MANIFEST=1; shift ;;
     --method) METHOD="${2:-}"; shift 2 ;;
     --title) TITLE="${2:-}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
@@ -135,17 +145,30 @@ STATE_ROOT="${FLEET_MERGE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet
 # Organization rulesets need `admin:org`. An agent shell exports GH_TOKEN, which
 # does not carry it, while the stored gh credential does. So an org call that
 # fails under an ambient token is retried once without it, which makes gh fall
-# back to the keyring. Repo rulesets go straight through.
+# back to the keyring — and that is noted once, in a marker file (calls run in
+# subshells), after which every org call goes to the stored credential first.
+# Repo rulesets go straight through.
+ORG_CRED_DIR="$(mktemp -d)"
+trap 'rm -rf "$ORG_CRED_DIR"' EXIT
 gh_ruleset() {
   local a org=0 out
   for a in "$@"; do case "$a" in orgs/*) org=1 ;; esac; done
   [ "$org" = 1 ] || { gh api "$@"; return; }
   # Captured, not streamed: a refused call still prints its error body on stdout,
   # and that must not precede the retry's real answer.
-  if out="$(gh api "$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
-  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
-    echo "fleet-merge: org call failed under $TOKEN_SRC; retrying on the stored gh credential" >&2
+  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] && [ -e "$ORG_CRED_DIR/stored-first" ]; then
     if out="$(env -u GH_TOKEN -u GITHUB_TOKEN gh api "$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
+  else
+    if out="$(gh api "$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
+    if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+      if out="$(env -u GH_TOKEN -u GITHUB_TOKEN gh api "$@" 2>/dev/null)"; then
+        if [ ! -e "$ORG_CRED_DIR/stored-first" ]; then
+          : > "$ORG_CRED_DIR/stored-first"
+          echo "fleet-merge: $TOKEN_SRC cannot reach the org rulesets (no admin:org); using the stored gh credential for them" >&2
+        fi
+        printf '%s\n' "$out"; return 0
+      fi
+    fi
   fi
   echo "fleet-merge: org ruleset call failed (tried $TOKEN_SRC, then the stored gh credential). GitHub answers 404 for an org ruleset the token cannot see, so this means the token lacks admin:org, not that the ruleset is absent. Set FLEET_MERGE_GH_TOKEN to a credential with admin:org." >&2
   return 1
@@ -261,6 +284,35 @@ fetch_base_manifest() {
 }
 manifest_refusal="the verdict ran a different manifest than $base_ref's $MANIFEST_PATH. The job list comes from the base, not the head: re-run with \`ci-replica.sh --manifest <$MANIFEST_PATH as of $base_ref>\` on the head"
 
+# manifest_accepted <verdict-manifest-sha> — needs fetch_base_manifest run first.
+# True for the base's hash; with --accept-head-manifest also for the head's hash
+# when the head's manifest differs from the base's only in commands/expect*.
+HEAD_MANIFEST_SHA=""
+manifest_accepted() {
+  [ "$1" = "$base_manifest_sha" ] && return 0
+  [ "$ACCEPT_HEAD_MANIFEST" = 1 ] || return 1
+  local hm why
+  hm="$(mktemp)"
+  if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$MANIFEST_PATH?ref=$head_sha" > "$hm" 2>/dev/null || [ ! -s "$hm" ]; then
+    rm -f "$hm"; return 1
+  fi
+  if [ "$(sha256sum "$hm" | cut -d' ' -f1)" != "$1" ]; then rm -f "$hm"; return 1; fi
+  why="$(jq -rn --slurpfile b "$base_manifest" --slurpfile h "$hm" '
+    def norm: {top: del(.jobs),
+               jobs: ((.jobs // []) | map(del(.commands) | with_entries(select(.key | test("^expect") | not)) | del(."$mirrors")) | sort_by(.name))};
+    def cmds($m): ($m.jobs // []) | map({key: .name, value: ((.commands // []) | length)}) | from_entries;
+    ($b[0]) as $base | ($h[0]) as $head
+    | if ($base | norm) != ($head | norm) then "the diff touches more than command strings and expect fields (jobs added/removed, or local/notRun/other fields changed)"
+      elif (cmds($base) | to_entries | map(select(.value > 0 and (cmds($head)[.key] // 0) == 0)) | length) > 0 then "the head emptied a job'"'"'s commands"
+      else "" end' 2>/dev/null)" || why="the head's manifest is not valid JSON"
+  rm -f "$hm"
+  [ -z "$why" ] || { MANIFEST_WHY="$why"; return 1; }
+  HEAD_MANIFEST_SHA="$1"
+  echo "fleet-merge: NOTE — verdict ran the HEAD's manifest ($1), whose diff from $base_ref's ($base_manifest_sha) is confined to command strings and expect fields"
+  return 0
+}
+MANIFEST_WHY=""
+
 # ATTRIB: one TSV row per job that was measured, `job result finishedAt file machine`,
 # printed below and carried into the published comment.
 ATTRIB=""
@@ -288,8 +340,9 @@ if [ "${#VERDICTS[@]}" = 1 ]; then
     [ "$r" = PASS ] || echo "fleet-merge: NOTE — $a was not measured ($r), excused by --allow-not-run"
   done
 
-  fetch_base_manifest; rm -f "$base_manifest"
-  [ "$(v .manifestSha256)" = "$base_manifest_sha" ] || refuse "$manifest_refusal"
+  fetch_base_manifest
+  manifest_accepted "$(v .manifestSha256)" || { rm -f "$base_manifest"; refuse "$manifest_refusal${MANIFEST_WHY:+ (--accept-head-manifest: $MANIFEST_WHY)}"; }
+  rm -f "$base_manifest"
 
   ATTRIB="$(jq -r --arg f "$VERDICT" '. as $v | .jobs[] | select(.result=="PASS")
     | [.name, .result, (.finishedAt // $v.finishedAt // "-"), $f, ($v.machine // "unrecorded")] | @tsv' "$VERDICT")"
@@ -308,7 +361,7 @@ else
     refuse "the verdicts ran different manifests ($(awk -F'\t' '{printf "%s%s: %s", (NR>1?", ":""), $2, $1}' <<<"$hashes")). Every verdict must run $base_ref's $MANIFEST_PATH"
   fi
   fetch_base_manifest
-  [ "$(head -1 <<<"$hashes" | cut -f1)" = "$base_manifest_sha" ] || { rm -f "$base_manifest"; refuse "$manifest_refusal"; }
+  manifest_accepted "$(head -1 <<<"$hashes" | cut -f1)" || { rm -f "$base_manifest"; refuse "$manifest_refusal${MANIFEST_WHY:+ (--accept-head-manifest: $MANIFEST_WHY)}"; }
 
   # The job list is the base manifest's (already proven to be what every verdict
   # ran), not the verdicts' rows: a truncated verdict cannot drop a job from it.
@@ -405,6 +458,10 @@ verdict_sha256="$(IFS=,; echo "${verdict_hashes[*]}")"
   else
     printf 'Replica verdicts for `%s` (%s files), together the authorization for this merge. Each job'"'"'s result is its latest PASS or FAIL across the files.\n\n' "$head_sha" "${#VERDICTS[@]}"
   fi
+  if [ -n "$HEAD_MANIFEST_SHA" ]; then
+    printf 'Manifest: the verdict ran the head'"'"'s `%s` (sha256 `%s`), not %s'"'"'s (sha256 `%s`); the diff is confined to command strings and expect fields (`--accept-head-manifest`). The job list is the base'"'"'s.\n\n' \
+      "$MANIFEST_PATH" "$HEAD_MANIFEST_SHA" "$base_ref" "$base_manifest_sha"
+  fi
   printf '| job | result | finished | verdict file | machine |\n|---|---|---|---|---|\n'
   while IFS="	" read -r j r t f m; do
     [ -n "$j" ] && printf '| `%s` | %s | %s | `%s` | `%s` |\n' "$j" "$r" "$t" "$f" "$m"
@@ -437,7 +494,7 @@ restore() {
   LIFTED=()
   return "$rc"
 }
-trap 'restore; rm -rf "$WORK"' EXIT
+trap 'restore; rm -rf "$WORK" "$ORG_CRED_DIR"' EXIT
 
 for t in "${targets[@]+"${targets[@]}"}"; do
   src="${t%%	*}"; id="${t##*	}"

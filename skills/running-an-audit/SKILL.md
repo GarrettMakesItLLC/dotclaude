@@ -35,6 +35,7 @@ The method is here. The realm checklists are in `references/` — load only the 
 | Database & migrations (migration safety, catalog drift, indexes) | `references/database-migrations.md` |
 | Native app (Capacitor wrapper, store compliance) | `references/native-app.md` |
 | Developer experience & agent tooling | `references/developer-experience-agent-tooling.md` |
+| Workspace hygiene (stale checkouts, gone branches, orphaned worktrees, caches) | `references/workspace-hygiene.md` |
 | Domain-science validity (formulas, thresholds, cited sources) | `references/domain-science-validity.md` |
 | Observability & cost | `references/observability-cost.md` |
 | Product & spec coherence (tiers, flags, invariants) | `references/product-spec-coherence.md` |

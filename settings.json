@@ -65,6 +65,11 @@
           },
           {
             "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/hygiene-report.sh",
+            "timeout": 15
+          },
+          {
+            "type": "command",
             "command": "\"$HOME\"/.claude/hooks/prisma-client-freshness.sh",
             "timeout": 20
           },

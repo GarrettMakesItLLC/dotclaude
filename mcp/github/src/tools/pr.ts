@@ -337,7 +337,7 @@ export function registerPrTools(server: McpServer): void {
         "extra GraphQL calls beyond the mutation this tool sends, and trips GitHub's secondary " +
         "rate limit under concurrent-agent load in a way a lone mutation does not (#238). " +
         "Returns `armed` (the observed state, not the mutation's say-so), plus " +
-        "`in_merge_queue`, `auto_merge_request`, and `merge_state_status`. On a branch with a " +
+        "`in_merge_queue`, `merge_queue_entry`, `auto_merge_request`, and `merge_state_status`. A CLEAN PR that is not queued is enqueued (`enqueuePullRequest`) and, if that fails, reported `armed: false` with the reason. On a branch with a " +
         "required merge queue, `auto_merge_request` stays null even when the PR is enqueued — " +
         "`in_merge_queue` is the signal there, and checking the wrong one reads as a silent " +
         "failure every time (#259).",
@@ -395,47 +395,86 @@ export function registerPrTools(server: McpServer): void {
         // stays NULL for a merge-queue entry, so checking it alone on a
         // queue-required branch is a false negative every time — not just
         // under the vanished-auto-merge failure (#236) it looks identical to.
-        const state = await ghGraphQL<{
-          repository: {
-            pullRequest: {
-              isInMergeQueue: boolean;
-              mergeStateStatus: string;
-              autoMergeRequest: { enabledAt: string; mergeMethod: string } | null;
-            } | null;
-          };
-        }>(
-          `query($owner: String!, $name: String!, $number: Int!) {
-            repository(owner: $owner, name: $name) {
-              pullRequest(number: $number) {
-                isInMergeQueue
-                mergeStateStatus
-                autoMergeRequest { enabledAt mergeMethod }
+        type Observed = {
+          state: string;
+          isInMergeQueue: boolean;
+          mergeStateStatus: string;
+          autoMergeRequest: { enabledAt: string; mergeMethod: string } | null;
+          mergeQueueEntry: { state: string; position: number } | null;
+        } | null;
+        const readBack = async (): Promise<Observed> => {
+          const res = await ghGraphQL<{ repository: { pullRequest: Observed } }>(
+            `query($owner: String!, $name: String!, $number: Int!) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) {
+                  state
+                  isInMergeQueue
+                  mergeStateStatus
+                  autoMergeRequest { enabledAt mergeMethod }
+                  mergeQueueEntry { state position }
+                }
               }
-            }
-          }`,
-          { owner, name, number },
-        );
-        const observed = state.repository?.pullRequest ?? null;
-        const inQueue = observed?.isInMergeQueue ?? false;
+            }`,
+            { owner, name, number },
+          );
+          return res.repository?.pullRequest ?? null;
+        };
+        let observed = await readBack();
+        const queuedNow = (o: Observed) => (o?.isInMergeQueue ?? false) || (o?.mergeQueueEntry ?? null) !== null;
+
+        // A PR that is already CLEAN, not queued and not merged is stuck: on a
+        // merge-queue branch GitHub keeps `autoMergeRequest` set and never
+        // enqueues it, so `armed` from that field alone is a false positive
+        // (#588). Enqueue it explicitly; if the branch has no queue the
+        // mutation errors, and the PR is reported as the unarmed state it is.
+        let enqueueError: string | null = null;
+        if (observed && observed.state === "OPEN" && observed.mergeStateStatus === "CLEAN" && !queuedNow(observed)) {
+          try {
+            await ghGraphQL(
+              `mutation($id: ID!) {
+                enqueuePullRequest(input: { pullRequestId: $id }) {
+                  mergeQueueEntry { state position }
+                }
+              }`,
+              { id: pr.node_id },
+            );
+            observed = await readBack();
+          } catch (err) {
+            enqueueError = err instanceof Error ? err.message : String(err);
+            observed = await readBack();
+          }
+        }
+
+        const inQueue = queuedNow(observed);
+        const merged = observed?.state === "MERGED";
         const autoMerge = observed?.autoMergeRequest ?? null;
-        const armed = inQueue || autoMerge !== null;
+        const stuck = !merged && !inQueue && observed?.mergeStateStatus === "CLEAN";
+        // A plain auto-merge request on a CLEAN PR that is neither queued nor
+        // merged is not going to fire; every other request is waiting on checks.
+        const armed = merged || inQueue || (autoMerge !== null && !stuck);
 
         const result: Record<string, unknown> = {
           number,
           armed,
           in_merge_queue: inQueue,
+          merge_queue_entry: observed?.mergeQueueEntry ?? null,
           auto_merge_request: autoMerge,
           merge_state_status: observed?.mergeStateStatus ?? null,
           method: methodUsed,
         };
+        if (merged) result.merged = true;
         if (!armed) {
-          result._warnings = [
-            `The mutation succeeded but PR #${number} is not armed: neither queued nor carrying ` +
+          const why = stuck
+            ? `PR #${number} is mergeable (CLEAN) but neither queued nor merging` +
+              (autoMerge ? ", although an auto-merge request is set" : "") +
+              (enqueueError ? `; enqueue failed: ${enqueueError}` : "") +
+              ". It will not merge on its own: merge it, or enqueue it, then re-check."
+            : `The mutation succeeded but PR #${number} is not armed: neither queued nor carrying ` +
               `an auto-merge request (mergeStateStatus: ${observed?.mergeStateStatus ?? "unknown"}). ` +
               "GitHub no-ops this on a PR not yet eligible — most often checks still running — " +
               "rather than erroring. Call again once checks finish; do NOT treat this as armed " +
-              "and stop watching.",
-          ];
+              "and stop watching.";
+          result._warnings = [why];
         }
         return jsonText(result);
       } catch (err) {

@@ -99,6 +99,7 @@ once per session.
 
 ```bash
 bin/fleet-mode.sh status          # what this repo is in, human-readable, always prints
+bin/fleet-mode.sh --repo OWNER/NAME   # the same for a named repo, from any directory (the action defaults to status)
 bin/fleet-mode.sh probe           # force a live re-probe and refresh the cache
 bin/fleet-mode.sh probe --json    # the raw verdict
 bin/fleet-mode.sh clear           # drop the cached verdict for this repo

@@ -42,6 +42,7 @@
 #   detached, so only the first session on a machine ever waits.
 #
 #   fleet-mode.sh probe  [--dir PATH] [--repo owner/name] [--json]
+#   fleet-mode.sh [status] [--repo owner/name] [--json]   (the action may be omitted)
 #   fleet-mode.sh report [--dir PATH] [--hook-json]
 #   fleet-mode.sh status [--dir PATH]
 #   fleet-mode.sh clear  [--dir PATH]
@@ -76,7 +77,12 @@ usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
 
 # --- arguments --------------------------------------------------------------
 [ $# -ge 1 ] || usage 1
-ACTION="$1"; shift
+# Options may lead: `fleet-mode.sh --repo owner/name` is `status` for that repo.
+case "$1" in
+  -h|--help) usage 0 ;;
+  -*) ACTION=status ;;
+  *)  ACTION="$1"; shift ;;
+esac
 DIR=""
 REPO=""
 AS_JSON=0
@@ -108,8 +114,7 @@ command -v python3 >/dev/null 2>&1 || die "python3 is required"
 # --- which repo is this? ----------------------------------------------------
 # Resolved from the remote, not from the directory name: a worktree, a clone
 # under a different name and the main checkout must all answer the same.
-resolve_repo() {
-  [ -n "$REPO" ] && { printf '%s' "$REPO"; return 0; }
+resolve_repo_from_origin() {
   local url
   url="$(git -C "$DIR" remote get-url origin 2>/dev/null)" || return 1
   [ -n "$url" ] || return 1
@@ -118,6 +123,11 @@ resolve_repo() {
     *github.com[:/]*) printf '%s' "${url#*github.com}" | sed 's|^[:/]||' ;;
     *) return 1 ;;
   esac
+}
+
+resolve_repo() {
+  [ -n "$REPO" ] && { printf '%s' "$REPO"; return 0; }
+  resolve_repo_from_origin
 }
 
 slug="$(resolve_repo || true)"
@@ -132,6 +142,11 @@ fi
 cache_file="$CACHE_DIR/$(printf '%s' "$slug" | tr '/' '_').json"
 
 repo_root="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$DIR")"
+# A --repo naming a repo other than the checkout's: the checkout's workflows,
+# marker and replica manifest describe a different repo, so none apply.
+if [ -n "$REPO" ] && [ "$(resolve_repo_from_origin 2>/dev/null || true)" != "$slug" ]; then
+  repo_root="/nonexistent/fleet-mode-foreign-repo"
+fi
 marker_file="$repo_root/.claude/fleet-mode.json"
 
 if [ "$ACTION" = clear ]; then

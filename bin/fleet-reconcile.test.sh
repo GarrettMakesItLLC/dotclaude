@@ -141,14 +141,23 @@ git -C "$WORK" checkout --quiet -b issue-101-fix-the-thing main
 echo four > "$WORK/d"; git -C "$WORK" add d; git -C "$WORK" commit --quiet -m "issue 101 lock"
 git -C "$WORK" checkout --quiet -b issue-104-already-closed main
 echo five > "$WORK/e"; git -C "$WORK" add e; git -C "$WORK" commit --quiet -m "issue 104 lock"
+# issue-106: a closed-but-never-merged sibling PR's work — commits exist only here.
+git -C "$WORK" checkout --quiet -b issue-106-superseded main
+echo six > "$WORK/f"; git -C "$WORK" add f; git -C "$WORK" commit --quiet -m "issue 106 unmerged"
+# issue-107: claimed, nothing committed — empty at base.
+git -C "$WORK" branch issue-107-empty main
 git -C "$WORK" checkout --quiet main
+# the squash that lands issues 101 and 104's lock work (same content, new SHA)
+echo four > "$WORK/d"; echo five > "$WORK/e"; git -C "$WORK" add d e
+git -C "$WORK" commit --quiet -m "squash of the wave"
+MERGE_SHA="$(git -C "$WORK" rev-parse HEAD)"
 git -C "$WORK" push --quiet origin main feature/101-thing feature/999-live \
-  issue-101-fix-the-thing issue-104-already-closed
+  issue-101-fix-the-thing issue-104-already-closed issue-106-superseded issue-107-empty
 
 cat > "$FIX/repos_acme_widget_pulls_7.json" <<JSON
 {"number":7,"title":"fix: the thing","merged_at":"2026-09-18T10:00:00Z",
  "merge_commit_sha":"$MERGE_SHA","head":{"ref":"feature/101-thing"},
- "body":"Closes #101, #102\n\nFixes #103\nResolves #104\nSee also #105"}
+ "body":"Closes #101, #102\n\nFixes #103\nResolves #104\nFixes #106\nFixes #107\nSee also #105"}
 JSON
 mk_issue() { printf '{"number":%s,"state":"%s"}\n' "$1" "$2" > "$FIX/repos_acme_widget_issues_$1.json"; }
 mk_labels() { printf '%s\n' "$2" > "$FIX/repos_acme_widget_issues_$1_labels.json"; }
@@ -156,6 +165,8 @@ mk_issue 101 open;   mk_labels 101 '[{"name":"status:in-progress"},{"name":"type
 mk_issue 102 open;   mk_labels 102 '[]'
 mk_issue 103 closed; mk_labels 103 '[{"name":"status:in-review"}]'
 mk_issue 104 closed; mk_labels 104 '[{"name":"type:task"}]'
+mk_issue 106 closed; mk_labels 106 '[]'
+mk_issue 107 closed; mk_labels 107 '[]'
 mk_issue 105 open;   mk_labels 105 '[]'
 mk_issue 999 open;   mk_labels 999 '[]'
 
@@ -217,6 +228,19 @@ grep -q 'DELETE repos/acme/widget/git/refs/heads/issue-101-fix-the-thing' "$WRIT
 grep -q 'DELETE repos/acme/widget/git/refs/heads/issue-104-already-closed' "$WRITES" \
   && ok "a lock branch for an issue already closed before this PR is deleted too" \
   || bad "#104's lock branch not deleted: $(cat "$WRITES")"
+grep -q 'DELETE repos/acme/widget/git/refs/heads/issue-107-empty' "$WRITES" \
+  && ok "a lock branch empty at base is deleted" || bad "empty lock branch not deleted: $(cat "$WRITES")"
+
+echo "fleet-reconcile: #620 — a lock branch holding unmerged commits is kept"
+grep -q 'refs/heads/issue-106-superseded' "$WRITES" \
+  && bad "deleted a lock branch whose commits are in no merged PR: $(cat "$WRITES")" \
+  || ok "unmerged lock branch is never deleted"
+grep -q "keep lock branch 'issue-106-superseded'" <<<"$OUT" \
+  && ok "and the report says why it was kept" || bad "silent keep: $OUT"
+: > "$WRITES"
+run --pr 7
+grep -q "WOULD delete lock branch 'issue-106-superseded'" <<<"$OUT" \
+  && bad "dry run projects deleting the unmerged branch" || ok "dry run does not project it either"
 
 : > "$WRITES"
 run --pr 7 --apply --no-branches
