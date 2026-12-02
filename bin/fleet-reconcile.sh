@@ -104,6 +104,30 @@ protected_branch() {
   esac
 }
 
+# branch_landed <branch-sha> <merge-sha> <pr-head-sha>
+# True when every commit on the branch is accounted for by the merged PR: the
+# tip is an ancestor of the merge commit or of the PR head (or carries nothing
+# beyond them), or — for a squash — every file the branch changed has identical
+# content in the merge commit. Anything else is unmerged work, and deleting the
+# ref would destroy it; the same rule `claim_release` applies.
+branch_landed() {
+  local bsha="$1" msha="$2" hsha="$3" mb f
+  [ -n "$msha" ] || return 1
+  git cat-file -e "$bsha^{commit}" 2>/dev/null || return 1
+  git cat-file -e "$msha^{commit}" 2>/dev/null || return 1
+  git merge-base --is-ancestor "$bsha" "$msha" 2>/dev/null && return 0
+  if [ -n "$hsha" ] && git cat-file -e "$hsha^{commit}" 2>/dev/null \
+     && git merge-base --is-ancestor "$bsha" "$hsha" 2>/dev/null; then
+    return 0
+  fi
+  mb="$(git merge-base "$bsha" "$msha" 2>/dev/null)" || return 1
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [ "$(git rev-parse -q --verify "$bsha:$f" 2>/dev/null)" = "$(git rev-parse -q --verify "$msha:$f" 2>/dev/null)" ] || return 1
+  done < <(git diff --name-only "$mb" "$bsha" 2>/dev/null)
+  return 0
+}
+
 for n in $prs; do
   json="$(api "repos/$REPO/pulls/$n" 2>/dev/null)" || { say "PR #$n: could not read"; errors=1; continue; }
   merged="$(printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("merged_at") or "")')"
@@ -113,6 +137,7 @@ for n in $prs; do
   fi
   sha="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("merge_commit_sha") or "")')"
   head_ref="$(printf '%s' "$json" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("head") or {}).get("ref") or "")')"
+  head_sha="$(printf '%s' "$json" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("head") or {}).get("sha") or "")')"
   title="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("title") or "")')"
 
   # Closing keywords, per GitHub's own rule: the keyword must be repeated for
@@ -168,7 +193,9 @@ print(" ".join(out))
       fi
     done
 
-    # #410 option 3: delete #$issue's own lock branch(es) too, if it has one.
+    # #410 option 3: delete #$issue's own lock branch(es) too, if it has one —
+    # but only when every commit on it is in the merged work (`branch_landed`).
+    # A closed-unmerged sibling PR leaves its commits only on that ref.
     # A degraded-mode wave folds each batch PR's branch into the integration
     # branch (`operating-a-fleet`'s degraded-mode procedure), and only the
     # integration branch merges — so the branch-containment sweep below, which
@@ -182,10 +209,14 @@ print(" ".join(out))
     # `all_closed`/`istate` already reflect this run's own close above, so a
     # dry run projects the same branches an --apply run would actually delete.
     if [ "$DO_BRANCHES" = 1 ] && { [ "$istate" = "closed" ] || [ "$APPLY" = 1 ]; }; then
-      while read -r _lsha lref; do
+      while read -r lsha lref; do
         [ -n "$lref" ] || continue
         lbranch="${lref#refs/heads/}"
         protected_branch "$lbranch" && continue
+        if ! branch_landed "$lsha" "$sha" "$head_sha"; then
+          say "  keep lock branch '$lbranch' (issue #$issue closed by #$n, but it holds commits not in the merged work)"
+          continue
+        fi
         changes=1
         act "delete lock branch '$lbranch' (issue #$issue closed by #$n)"
         if [ "$APPLY" = 1 ]; then
