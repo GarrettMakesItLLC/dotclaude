@@ -450,7 +450,10 @@ while IFS="	" read -r idx name; do
     } >> "$log"
     # Bare invocation with a redirect, never a pipe: a pipe would report the
     # LAST stage's status and an OOM-killed command reads as a pass.
-    ( cd "$ROOT" && env "${envargs[@]}" bash -c "$cmd" 9>&- ) >> "$log" 2>&1
+    # stdin is /dev/null: the loop reads the job's command list from stdin, so a
+    # command that reads it would eat the remaining commands and the job would
+    # end 0 as a PASS.
+    ( cd "$ROOT" && env "${envargs[@]}" bash -c "$cmd" 9>&- </dev/null ) >> "$log" 2>&1
     rc=$?
     echo "### exit: $rc" >> "$log"
     if [ "$rc" -ne 0 ]; then failed_cmd="$cmd"; break; fi
