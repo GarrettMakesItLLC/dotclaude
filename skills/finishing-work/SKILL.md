@@ -98,7 +98,7 @@ Canonical shapes live in `~/dotclaude/templates/` — roll them into each repo's
 3. `git checkout main && git pull`.
 4. Confirm: `git status` clean, `git worktree list` shows no leftovers.
 
-If the branch was an `issue-<N>-*` claim abandoned without a PR, `claim_release` it so the other machine can pick the issue up. `commit-commands:clean_gone` sweeps branches whose remotes are already deleted.
+If the branch was an `issue-<N>-*` claim abandoned without a PR, `claim_release` it so the other machine can pick the issue up. `bin/branch-reap.sh --apply` deletes local branches whose work is already on the trunk (backing names up, keeping any with unlanded commits); the Stop hook `hygiene-stop.sh` names what is outstanding once per session.
 
 ## 8. The one come-back after arming auto-merge
 
