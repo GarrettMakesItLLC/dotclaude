@@ -9,6 +9,7 @@
 #   branch-reap.sh                 dry run: list what would be deleted and what is kept, and why
 #   branch-reap.sh --apply         delete them (name -> sha backup written first)
 #   branch-reap.sh --summary       one line for a SessionStart banner; silent when tidy
+#   branch-reap.sh --nudge         one line when branches are deletable now (the Stop hook's input); silent otherwise
 #   branch-reap.sh --no-fetch      do not `git fetch --prune origin` first
 #   branch-reap.sh --dir PATH      the repo to act on (default: the current directory)
 #
@@ -24,11 +25,12 @@
 # Exit 0 always for a report; 1 on a usage or git error.
 set -uo pipefail
 
-apply=0 summary=0 fetch=1 dir="$PWD"
+apply=0 summary=0 nudge=0 fetch=1 dir="$PWD"
 while (($#)); do
   case "$1" in
     --apply) apply=1 ;;
     --summary) summary=1 ;;
+    --nudge) summary=1; nudge=1 ;;
     --no-fetch) fetch=0 ;;
     --dir) dir="${2:-}"; shift ;;
     -h | --help) sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -95,6 +97,10 @@ done < <(g for-each-ref --format='%(refname:short)%09%(objectname)%09%(upstream:
 behind="$(g rev-list --count "HEAD..$trunk_ref" 2>/dev/null || echo 0)"
 nwt="$(g worktree list --porcelain 2>/dev/null | grep -c '^worktree ' || true)"
 
+if [ "$nudge" = 1 ]; then
+  [ "${#delete[@]}" -gt 0 ] && echo "${#delete[@]} local branch(es) already on $trunk (\`branch-reap.sh --apply\` deletes them)"
+  exit 0
+fi
 if [ "$summary" = 1 ]; then
   # Quiet unless worth acting on: a banner on every session gets ignored.
   if [ "$gone" -ge "${BRANCH_REAP_WARN_GONE:-25}" ] || [ "$behind" -ge "${BRANCH_REAP_WARN_BEHIND:-25}" ]; then
