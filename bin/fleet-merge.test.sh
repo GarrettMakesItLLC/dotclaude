@@ -108,6 +108,29 @@ verdict ".manifestSha256=\"$BASE_MSHA\""; STUB_NO_BASE_MANIFEST=1 run
 [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "refuses when the base has no manifest" || bad "no base manifest: rc=$RC $OUT"
 printf '%s' "$MANIFEST" > "$TMP/manifest"; rm -f "$TMP/manifest-head"
 
+echo "fleet-merge: --accept-head-manifest (#602) — a head that changes only commands/expect fields"
+B='{"version":1,"jobs":[{"name":"lint","commands":["grep -q OLD x"],"expect":"OLD"},{"name":"unit","commands":["npm test"]},{"name":"ios","local":false,"localReason":"mac","commands":[]}]}'
+printf '%s\n' "$B" > "$TMP/manifest"
+BASE_MSHA="$(sha256sum "$TMP/manifest" | cut -d' ' -f1)"
+headm() { printf '%s\n' "$1" > "$TMP/manifest-head"; HEAD_MSHA="$(sha256sum "$TMP/manifest-head" | cut -d' ' -f1)"; verdict ".manifestSha256=\"$HEAD_MSHA\""; }
+CMD_ONLY='{"version":1,"jobs":[{"name":"lint","commands":["grep -q NEW x"],"expect":"NEW"},{"name":"unit","commands":["npm test"]},{"name":"ios","local":false,"localReason":"mac","commands":[]}]}'
+headm "$CMD_ONLY"; run
+[ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "without the flag the head's manifest is still refused" || bad "no flag: rc=$RC $OUT"
+headm "$CMD_ONLY"; run --accept-head-manifest
+[ "$RC" = 0 ] && grep -q "ran the HEAD's manifest" <<<"$OUT" && ok "a command/expect-only diff authorizes with the flag" || bad "cmd-only: rc=$RC $OUT"
+grep -q "$HEAD_MSHA" "$TMP/comment.json" && grep -q "$BASE_MSHA" "$TMP/comment.json" && ok "the published comment records both hashes" || bad "comment lacks hashes"
+headm '{"version":1,"jobs":[{"name":"lint","commands":["x"]},{"name":"unit","commands":["npm test"]}]}'; run --accept-head-manifest
+[ "$RC" = 1 ] && [ "$(writes)" = 0 ] && grep -q 'more than command strings' <<<"$OUT" && ok "a job removed by the head refuses" || bad "removed: rc=$RC $OUT"
+headm '{"version":1,"jobs":[{"name":"lint","commands":["x"]},{"name":"unit","commands":["npm test"]},{"name":"ios","commands":["true"]}]}'; run --accept-head-manifest
+[ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "a job's local:false dropped by the head refuses" || bad "local flipped: rc=$RC $OUT"
+headm '{"version":1,"jobs":[{"name":"lint","commands":["x"]},{"name":"unit","commands":["npm test"]},{"name":"ios","local":false,"localReason":"mac","commands":[]},{"name":"extra","commands":["true"]}]}'; run --accept-head-manifest
+[ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "a job added by the head refuses" || bad "added: rc=$RC $OUT"
+headm '{"version":1,"jobs":[{"name":"lint","commands":["x"]},{"name":"unit","commands":[]},{"name":"ios","local":false,"localReason":"mac","commands":[]}]}'; run --accept-head-manifest
+[ "$RC" = 1 ] && [ "$(writes)" = 0 ] && grep -q 'emptied' <<<"$OUT" && ok "a job whose commands the head emptied refuses" || bad "emptied: rc=$RC $OUT"
+headm "$CMD_ONLY"; verdict '.manifestSha256="deadbeef"'; run --accept-head-manifest
+[ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "a verdict hash matching neither manifest refuses even with the flag" || bad "neither: rc=$RC $OUT"
+printf '%s' "$MANIFEST" > "$TMP/manifest"; rm -f "$TMP/manifest-head"
+
 echo "fleet-merge: an excused data-plane job is allowed, and said so"
 verdict '.jobs[1].result="NOT-RUN"'; run --allow-not-run e2e
 [ "$RC" = 0 ] && grep -q 'excused by --allow-not-run' <<<"$OUT" && ok "--allow-not-run excuses visibly" || bad "allow: rc=$RC $OUT"
