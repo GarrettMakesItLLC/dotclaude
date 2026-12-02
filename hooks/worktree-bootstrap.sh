@@ -7,7 +7,8 @@
 # missing environment instead of on real code. This hook primes it.
 #
 # Fires after every Bash call, cheaply no-ops unless the command was a
-# `git worktree add`, and on a match primes the new worktree DETACHED (#408) —
+# `git worktree add`, and on a match primes EVERY worktree the command adds (one
+# Bash call can add several) DETACHED (#408) —
 # this is a PostToolUse hook with its own time budget, and priming can queue for
 # minutes behind a check lock on a busy box, so it never runs inline.
 #
@@ -66,7 +67,7 @@ esac
 
 # Extract the target path: the first non-flag token after `add`. Handles both
 # `git worktree add <path> -b <branch>` and `git worktree add -b <branch> <path>`.
-target="$(printf '%s' "$command_str" | python3 -c '
+targets="$(printf '%s' "$command_str" | python3 -c '
 import shlex, sys
 try:
     toks = shlex.split(sys.stdin.read())
@@ -96,64 +97,58 @@ def git_invocation(i):
 # `git worktree list && mkdir add`, or a `git add` run inside a `.worktrees/`
 # path (#530). With no such invocation there is nothing to prime and nothing to
 # sweep for.
-pair = next(
-    (i for i in range(len(toks) - 1)
-     if toks[i] == "worktree" and toks[i + 1] == "add" and git_invocation(i)),
-    None,
-)
-if pair is None:
+pairs = [
+    i for i in range(len(toks) - 1)
+    if toks[i] == "worktree" and toks[i + 1] == "add" and git_invocation(i)
+]
+if not pairs:
     print("__NO_WORKTREE_ADD__")
     sys.exit(0)
-rest = toks[pair + 2:]
-skip_next = False
 flags_with_arg = {"-b", "-B", "--reason", "--lock"}
-found = ""
-for t in rest:
-    if skip_next:
-        skip_next = False
-        continue
-    if t in flags_with_arg:
-        skip_next = True
-        continue
-    if t.startswith("-"):
-        continue
-    found = t
-    break
-# The directory a relative target is relative to, when the command names one:
-# `git -C <dir> worktree add <rel>`, or a `cd <dir>` earlier in the same
-# command. Without it the target resolves against the session cwd, which may be
-# another repo entirely.
-base = ""
-g = pair - 1
-while g >= 0 and toks[g].rsplit("/", 1)[-1] != "git":
-    g -= 1
-for k in range(g + 1, pair):
-    if toks[k - 1] == "-C":
-        base = toks[k]
-if not base:
-    for k in range(g):
-        if toks[k] == "cd" and (k == 0 or toks[k - 1] in ("&&", ";", "||")) and k + 1 < g:
-            base = toks[k + 1]
-print(found + "\t" + base)
+# One line per `git worktree add` in the command: a single Bash call can create
+# several, and each is primed.
+for pair in pairs:
+    rest = toks[pair + 2:]
+    skip_next = False
+    found = ""
+    for t in rest:
+        if skip_next:
+            skip_next = False
+            continue
+        if t in flags_with_arg:
+            skip_next = True
+            continue
+        if t.startswith("-"):
+            continue
+        found = t
+        break
+    # The directory a relative target is relative to, when the command names one:
+    # `git -C <dir> worktree add <rel>`, or the nearest `cd <dir>` before it in the
+    # same command. Without it the target resolves against the session cwd, which
+    # may be another repo entirely.
+    base = ""
+    g = pair - 1
+    while g >= 0 and toks[g].rsplit("/", 1)[-1] != "git":
+        g -= 1
+    for k in range(g + 1, pair):
+        if toks[k - 1] == "-C":
+            base = toks[k]
+    if not base:
+        for k in range(g):
+            if toks[k] == "cd" and (k == 0 or toks[k - 1] in ("&&", ";", "||")) and k + 1 < g:
+                base = toks[k + 1]
+    print(found + "\t" + base)
 ' 2>/dev/null)" || exit 0
-[ "$target" != "__NO_WORKTREE_ADD__" ] || exit 0
-target_base="${target#*	}"
-target="${target%%	*}"
+[ "$targets" != "__NO_WORKTREE_ADD__" ] || exit 0
 
 project_dir="${CLAUDE_PROJECT_DIR:-$PWD}"
 # The SHELL's cwd from the payload, not the project dir: an agent inside
 # `.worktrees/a` that creates `.worktrees/b` would otherwise resolve to
 # `.worktrees/a/.worktrees/b`, find nothing, and give up.
-base_cwd="${payload_cwd:-$project_dir}"
-# `git -C <dir>` / a leading `cd <dir>` moves the base, when <dir> is literal.
-case "$target_base" in
-  "" | *'$'* | *'`'*) ;;
-  "~"*) [ -d "$HOME${target_base#\~}" ] && base_cwd="$HOME${target_base#\~}" ;;
-  /*) [ -d "$target_base" ] && base_cwd="$target_base" ;;
-  *) [ -d "$base_cwd/$target_base" ] && base_cwd="$base_cwd/$target_base" ;;
-esac
+payload_base_cwd="${payload_cwd:-$project_dir}"
 
 messages=""
+swept=""
 
 # Prime ONE worktree: choose the script that belongs to the repo that owns it,
 # launch it DETACHED, and append a note to $messages. Returns 1, silently, when
@@ -220,58 +215,79 @@ Done when: $rc_file exists and reads 0. Until then, do not trust a typecheck, li
   return 0
 }
 
-resolved=""
-if [ -n "$target" ]; then
-  case "$target" in
-    /*) resolved="$target" ;;
-    *) resolved="$base_cwd/$target" ;;
+# Prime the worktree ONE `git worktree add` created (or, when its target is a shell
+# expansion, sweep for unprimed linked worktrees).
+handle_one() {
+  local target="$1" target_base="$2" base_cwd resolved unprimed wt_path first line wt_gd
+  base_cwd="$payload_base_cwd"
+  # `git -C <dir>` / a leading `cd <dir>` moves the base, when <dir> is literal.
+  case "$target_base" in
+    "" | *'$'* | *'`'*) ;;
+    "~"*) [ -d "$HOME${target_base#\~}" ] && base_cwd="$HOME${target_base#\~}" ;;
+    /*) [ -d "$target_base" ] && base_cwd="$target_base" ;;
+    *) [ -d "$base_cwd/$target_base" ] && base_cwd="$base_cwd/$target_base" ;;
   esac
-fi
 
-# The target is parsed from the LITERAL command string, so a shell variable
-# (`for d in …; do git worktree add .worktrees/$d …; done`) never resolves and
-# the tree it created would go unprimed with no message (#497). When the
-# target ITSELF (or the directory it is relative to) is a shell expansion,
-# sweep the repo's linked worktrees instead: prime every one with neither a rc
-# marker nor `node_modules`, and name any that cannot be primed. A `$`
-# elsewhere in the command is not a reason to sweep (#530): the sweep starts an
-# install in every unprimed tree, and those belong to other agents.
-if [ -n "$resolved" ] && [ -d "$resolved" ] && case "$target" in *'$'*|*'`'*) false ;; *) true ;; esac; then
-  prime_one "$resolved" || true
-else
-  case "$target$target_base" in
-    *'$'*|*'`'*) ;;
-    *) exit 0 ;;   # a literal target that simply is not there: nothing to do
-  esac
-  unprimed=""
-  wt_path=""
-  first=1
-  while IFS= read -r line; do
-    case "$line" in
-      "worktree "*) wt_path="${line#worktree }" ;;
-      "")
-        if [ -n "$wt_path" ]; then
-          if [ "$first" = 1 ]; then
-            first=0   # the main checkout is not a linked worktree
-          else
-            wt_gd="$(git -C "$wt_path" rev-parse --path-format=absolute --git-dir 2>/dev/null)"
-            if [ -d "$wt_path" ] && [ -n "$wt_gd" ] \
-               && [ ! -e "$wt_gd/worktree-bootstrap.rc" ] && [ ! -d "$wt_path/node_modules" ]; then
-              prime_one "$wt_path"
-              [ $? = 1 ] && unprimed="${unprimed}  $wt_path
+  resolved=""
+  if [ -n "$target" ]; then
+    case "$target" in
+      /*) resolved="$target" ;;
+      *) resolved="$base_cwd/$target" ;;
+    esac
+  fi
+
+  # The target is parsed from the LITERAL command string, so a shell variable
+  # (`for d in …; do git worktree add .worktrees/$d …; done`) never resolves and
+  # the tree it created would go unprimed with no message (#497). When the
+  # target ITSELF (or the directory it is relative to) is a shell expansion,
+  # sweep the repo's linked worktrees instead: prime every one with neither a rc
+  # marker nor `node_modules`, and name any that cannot be primed. A `$`
+  # elsewhere in the command is not a reason to sweep (#530): the sweep starts an
+  # install in every unprimed tree, and those belong to other agents.
+  if [ -n "$resolved" ] && [ -d "$resolved" ] && case "$target" in *'$'*|*'`'*) false ;; *) true ;; esac; then
+    prime_one "$resolved" || true
+  else
+    case "$target$target_base" in
+      *'$'*|*'`'*) ;;
+      *) return 0 ;;   # a literal target that simply is not there: nothing to do
+    esac
+    # One sweep per command: the first already started every unprimed tree.
+    [ -z "$swept" ] || return 0
+    swept=1
+    unprimed=""
+    wt_path=""
+    first=1
+    while IFS= read -r line; do
+      case "$line" in
+        "worktree "*) wt_path="${line#worktree }" ;;
+        "")
+          if [ -n "$wt_path" ]; then
+            if [ "$first" = 1 ]; then
+              first=0   # the main checkout is not a linked worktree
+            else
+              wt_gd="$(git -C "$wt_path" rev-parse --path-format=absolute --git-dir 2>/dev/null)"
+              if [ -d "$wt_path" ] && [ -n "$wt_gd" ] \
+                 && [ ! -e "$wt_gd/worktree-bootstrap.rc" ] && [ ! -d "$wt_path/node_modules" ]; then
+                prime_one "$wt_path"
+                [ $? = 1 ] && unprimed="${unprimed}  $wt_path
 "
+              fi
             fi
           fi
-        fi
-        wt_path=""
-        ;;
-    esac
-  done < <(git -C "$base_cwd" worktree list --porcelain 2>/dev/null; echo)
-  if [ -n "$unprimed" ]; then
-    messages="${messages}dotclaude worktree-bootstrap: the worktree target in this command could not be resolved (shell variable?) and these linked worktrees have no bootstrap marker and no node_modules, and could not be primed. Run setup-worktree.sh by hand:
+          wt_path=""
+          ;;
+      esac
+    done < <(git -C "$base_cwd" worktree list --porcelain 2>/dev/null; echo)
+    if [ -n "$unprimed" ]; then
+      messages="${messages}dotclaude worktree-bootstrap: the worktree target in this command could not be resolved (shell variable?) and these linked worktrees have no bootstrap marker and no node_modules, and could not be primed. Run setup-worktree.sh by hand:
 ${unprimed}"
+    fi
   fi
-fi
+}
+
+while IFS="	" read -r wt_target wt_base; do
+  handle_one "$wt_target" "$wt_base"
+done <<<"$targets"
 
 [ -n "$messages" ] || exit 0
 

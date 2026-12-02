@@ -344,6 +344,32 @@ gd="$(git -C "$SELF/.worktrees/w1" rev-parse --path-format=absolute --git-dir)"
 sleep 0.3
 [ ! -e "$gd/worktree-bootstrap.rc" ] || { echo "FAIL (#533): rc marker written: $(cat "$gd/worktree-bootstrap.rc")"; fail=1; }
 
+# --- one Bash call that adds TWO worktrees primes both (#612), not just the first.
+D="$TMP/repo-d"
+mkdir -p "$D/bin"; git init --quiet "$D"
+git -C "$D" config user.email t@t; git -C "$D" config user.name t
+cat > "$D/bin/setup-worktree.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$1" >> "$TMP/two-record"
+EOF
+chmod +x "$D/bin/setup-worktree.sh"
+echo x > "$D/f"; git -C "$D" add -A; git -C "$D" commit --quiet -m init
+git -C "$D" worktree add --quiet "$D/.worktrees/a" -b feat/a
+git -C "$D" worktree add --quiet "$D/.worktrees/b" -b feat/b
+rm -f "$TMP/two-record"
+CLAUDE_PROJECT_DIR="$D" python3 -c '
+import json,sys
+print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))
+' "git worktree add -b feat/a .worktrees/a origin/dev; git worktree add -b feat/b .worktrees/b origin/dev" "$D" \
+  | CLAUDE_PROJECT_DIR="$D" "$HOOK" >/dev/null 2>&1
+for _ in $(seq 1 100); do
+  [ "$(grep -c . "$TMP/two-record" 2>/dev/null || true)" -ge 2 ] && break
+  sleep 0.05
+done
+two="$(sort "$TMP/two-record" 2>/dev/null | tr '\n' ' ')"
+[ "$two" = "$D/.worktrees/a $D/.worktrees/b " ] \
+  || { echo "FAIL (#612): two worktree adds in one call primed: '$two'"; fail=1; }
+
 if [ "$fail" = 0 ]; then
   echo "worktree-bootstrap: all cases passed"
 fi
