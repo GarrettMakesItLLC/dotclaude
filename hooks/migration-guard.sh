@@ -23,7 +23,8 @@
 # rules: `SET LOCAL lock_timeout` inside the migration's own `BEGIN; … COMMIT;`
 # before a heavy lock on an existing table,
 # `CREATE INDEX CONCURRENTLY` alone in its migration, a DEFAULT on a NOT NULL
-# column added to an existing table, no `SET NOT NULL` on one, and no enum value
+# column added to an existing table, no `SET NOT NULL` on one unless an earlier
+# migration (or this one) validated a matching `CHECK (col IS NOT NULL)`, and no enum value
 # used in the migration that adds it (bin/migration-lock-check.py).
 #
 # Editing SQL inside an EXISTING migration directory is blocked once a shared
@@ -73,7 +74,8 @@ if d.get("tool_name") == "Write":
     sys.stdout.write(d.get("tool_input", {}).get("content") or "")
 ' 2>/dev/null)" || return 0
   [ -n "$content" ] || return 0
-  findings="$(printf '%s' "$content" | python3 "$lock_checker" --require-begin - 2>&1)"
+  findings="$(printf '%s' "$content" | python3 "$lock_checker" --require-begin \
+    --chain-dir "$migrations_dir" --chain-before "$dir_name" - 2>&1)"
   rc=$?
   [ "$rc" = 1 ] || return 0
   echo "⛔ dotclaude migration-guard: this migration breaks a lock rule." >&2
