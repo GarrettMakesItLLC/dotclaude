@@ -222,6 +222,55 @@ must_pass "short run is not a fragment" "ZQXWVUT"
 must_pass "unrelated uppercase run" "ABCDEFGHIJKLMNOP"
 unset FAKE_PEM_PRIVATE_KEY
 
+# Source code that NAMES a credential holds identifiers, types and expressions,
+# not values (#585, #589, #592, #593, #604, #606, #608, #611).
+# #585: a field reference, a placeholder and a type in an interface.
+must_pass "field reference (#585)" '    password: parsed.data.password,'
+must_pass "field reference, no comma (#585)" '    password: parsed.data.password'
+must_pass "redacted placeholder field (#585)" '    password: <redacted>'
+must_pass "interface on one line (#585)" 'interface SigningKeys { privateKey: crypto.KeyObject; publicKey: crypto.KeyObject }'
+must_pass "interface across lines (#585)" "$(printf 'interface SigningKeys {\n  privateKey: crypto.KeyObject;\n  publicKey: crypto.KeyObject;\n}')"
+must_pass "ci-replica placeholders (#585)" "$(printf '{\n  "DATABASE_URL": "<redacted>",\n  "DIRECT_URL": "<redacted>",\n  "SHADOW_DATABASE_URL": "<redacted>",\n  "DATABASE_URL_TEST": "<redacted>"\n}')"
+# #589: prop and state names in a React component.
+must_pass "useState pair (#589)" "  const [currentPassword, setCurrentPassword] = useState('');"
+must_pass "prop types (#589)" "$(printf 'type Props = {\n  currentPassword: string;\n  newPassword: string;\n  confirmPassword: string;\n};')"
+must_pass "prop passed through (#589)" '        newPassword={newPassword}'
+# #592: parameter annotations, a variable and an env reference.
+must_pass "secret variable (#592)" '    secret: webhookSecret,'
+must_pass "secret parameter annotation (#592)" 'export function verifyWebhookSignature(secret: string, payload: string, header: string): boolean {'
+must_pass "client_secret env reference (#592, #611)" '    client_secret: env.GOOGLE_ADS_CLIENT_SECRET,'
+must_pass "process.env reference" '  secret: process.env.WEBHOOK_SIGNING_SECRET!,'
+must_pass "secret type definition (#592)" "$(printf 'export interface WebhookOptions {\n  secret: string\n  tolerance?: number\n}')"
+must_redact "secret literal with a known prefix (#592)" "const opts = { secret: \"whsec_$(rep h 12)$(rep K 12)$(rep 7 12)\" };" "whsec_$(rep h 12)$(rep K 12)$(rep 7 12)" "a Stripe webhook secret"
+# #593: schema entries and a committed test fixture.
+must_pass "zod schema entries (#593)" "$(printf '  STRIPE_SECRET_KEY: required,\n  STRIPE_WEBHOOK_SECRET: required,\n  DEMO_ACCOUNT_PASSWORD: optional,\n  VAPID_PRIVATE_KEY: optional,\n  WITHINGS_CLIENT_SECRET: optional,\n  DEVICE_OAUTH_STATE_SECRET: optional,\n  RESEND_WEBHOOK_SECRET: optional,')"
+must_pass "DATABASE_URL fixture without userinfo (#593)" "  DATABASE_URL: 'file:./test-fixture.db',"
+must_pass "DATABASE_URL fixture, env assignment (#593)" "process.env.DATABASE_URL = 'postgresql://localhost/app_test';"
+must_pass "DATABASE_URL fixture, test credentials (#593)" "DATABASE_URL: 'postgresql://test:test@db.internal/app_test',"
+# #604, #606: type annotations, truncated and generated PEM.
+must_pass "ServiceAccount interface (#604)" 'interface ServiceAccount { clientEmail: string; privateKey: string; }'
+must_pass "ServiceAccount interface across lines (#604)" "$(printf 'interface ServiceAccount {\n  clientEmail: string;\n  privateKey: string;\n}')"
+must_pass "boolean field (#606)" '  hasDemoPassword: boolean;'
+must_pass "nullable string field (#606)" '  demoPassword: string | null;'
+must_pass "interface-typed field (#606)" '  password: StoreCredentialPassword;'
+must_pass "truncated PEM fixture (#606)" "const privateKey = '-----BEGIN PRIVATE KEY-----\\nAAAA';"
+must_pass "truncated PEM fixture as an object field (#606)" "{ privateKey: '-----BEGIN PRIVATE KEY-----\\nAAAA' }"
+# A PEM body is reported with a note that it may be a throwaway key.
+out="$(run "$(printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----' "$B64LINE")")"
+grep -q 'throwaway' <<<"$(field 'd["hookSpecificOutput"]["additionalContext"]' <<<"$out")" || fail "a private-key report does not say the key may be throwaway"
+# ...and the same shapes carrying a real value still redact.
+must_redact "YAML password line" "$(printf 'db:\n  password: %s' "$FAKE_VAL")" "$FAKE_VAL" "the value of password"
+must_redact "YAML secret with a trailing comma" "  secret: ${FAKE_VAL}," "$FAKE_VAL" "the value of secret"
+must_redact "DATABASE_URL with a query token" "DATABASE_URL=libsql://x.turso.io?authToken=${FAKE_VAL}" "$FAKE_VAL" "the value of DATABASE_URL"
+FAKE_PEM_LONG="-----BEGIN PRIVATE KEY-----\\n$(rep A 120)\\n-----END PRIVATE KEY-----"
+must_redact "full PEM in a quoted field" "const privateKey = '$FAKE_PEM_LONG';" "$(rep A 120)" "a private key"
+# #608: an identifier that merely contains DSN.
+must_pass "dsnKey placeholder (#608)" '    static let dsnKey = "<redacted>"'
+must_pass "dsnKey Info.plist key name (#608)" '    static let dsnKey = "SentryDSN"'
+must_pass "DSN env name as a value (#608)" "SENTRY_DSN=SENTRY_DSN_VALUE"
+SENTRY_USER="$(rep a 16)0123456789abcdef"
+must_redact "Sentry DSN with a key (#608)" "SENTRY_DSN=https://${SENTRY_USER}@o123456.ingest.sentry.io/4506" "$SENTRY_USER" "the value of SENTRY_DSN"
+
 # Fail open on garbage and on other tools.
 printf 'not json' | "$GUARD" >/dev/null 2>&1 || fail "garbage input did not fail open"
 out="$(printf '%s' '{"tool_name":"Read","tool_response":"x"}' | "$GUARD")"

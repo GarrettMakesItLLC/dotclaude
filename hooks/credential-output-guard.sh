@@ -55,6 +55,20 @@
 # …PASSWORD, …PASS, PRIVATE_KEY) are redacted at 6+ characters in any quoting
 # (plain, escaped-in-a-string JSON, or an unquoted `name: value` line).
 #
+# Source code that NAMES a credential is not a leak. An unquoted value loses its
+# trailing `,`/`;` and is then not a credential when it is an expression or a
+# type: a member chain (`env.X`, `process.env.X`, `parsed.data.password`,
+# `crypto.KeyObject`), a camelCase or PascalCase identifier or type name
+# (`webhookSecret`, `StoreCredentialPassword`), or a lowercase word (`string`,
+# `boolean`, `required`). A name that holds a connection URL (…DATABASE_URL,
+# …DSN, …CONNECTION_STRING) is a credential only when the value is a URL with a
+# password, a long key-only userinfo (a Sentry DSN) or a secret query parameter;
+# an identifier, a path or a `file:` URL under it is not. A PEM header with
+# under 100 base64 characters after it is a truncated fixture, not a key. A
+# known-prefix token (`whsec_`, `sk_live_`, …) and a live value are flagged under
+# any name. A private-key report says the key may be a throwaway a test
+# generated, so the owner checks its origin before rotating.
+#
 # Any 10+ character base64-alphabet run in the output that is a substring of a
 # live credential's value or of one of its lines (a PEM body fragment a
 # name-extractor emitted) is redacted too.
@@ -86,6 +100,7 @@ URL = re.compile(
 TOKENS = [
     ("an Anthropic API key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}")),
     ("a Stripe live key", re.compile(r"\b[sr]k_live_[A-Za-z0-9]{16,}")),
+    ("a Stripe webhook secret", re.compile(r"\bwhsec_(?=[A-Za-z0-9+/]*[0-9A-Z])[A-Za-z0-9+/=]{32,}")),
     ("a Google API key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}")),
     ("a GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}")),
     ("a GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}")),
@@ -240,13 +255,72 @@ def fixture_host(host):
     return bool(re.search(r"(?:^|\.)example\.(?:com|net|org)$|\.(?:test|example|invalid|localhost)$", h))
 
 
-def real_value(v, name=""):
-    v = unquote(v)
-    if v in LIVE:
+# Names whose value is a connection URL; the strong words below make a name hold
+# a bare secret regardless (`DSN_SECRET`).
+URL_NAME = re.compile(r"(DATABASE_URL|DB_URL|DIRECT_URL|CONNECTION_STRING|DSN)", re.I)
+STRONG_NAME = re.compile(
+    r"(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|_PASS\b|API_?KEY|PRIVATE_KEY|SERVICE_ROLE|ACCESS_KEY|CREDENTIAL)",
+    re.I,
+)
+_IDENT = r"(?:[A-Za-z_$][A-Za-z_$]*|[A-Z][A-Z0-9_]*)"
+# `env.X`, `process.env.X`, `parsed.data.password`, `crypto.KeyObject`, with an
+# optional chain `?.` or non-null `!`: an expression that NAMES a value. A segment
+# holds no digit unless it is an UPPER_SNAKE env name, so a dotted token does not
+# match, and a JWT (`eyJ…`) is excluded outright.
+MEMBER_CHAIN = re.compile(_IDENT + r"(?:\??\." + _IDENT + r")+!?")
+# Two or more capitalised words with no digit: a camelCase variable or a PascalCase
+# type name (`webhookSecret`, `StoreCredentialPassword`), never a random secret.
+CAMEL_NAME = re.compile(r"[A-Za-z][a-z]+(?:[A-Z][a-z]+)+!?")
+TYPE_NAMES = {"Buffer", "Uint8Array", "String", "Number", "Boolean", "Date", "Object", "Secret"}
+
+
+def url_credential(v):
+    """Whether a connection-URL value carries a credential: a password in the
+    userinfo (unless a fixture host or a short lowercase test password), a long
+    key-only userinfo (a Sentry DSN), or a secret-looking query parameter."""
+    m = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://(?:([^/@\s:]*)(?::([^/@\s]*))?@)?([^/\s:?#]*)([^\s]*)$", v)
+    if not m:
+        return False
+    user, pw, host, rest = m.groups()
+    if pw is not None and pw != "":
+        return not (placeholder(pw) or fixture_host(host) or re.fullmatch(r"[a-z]{1,12}", pw))
+    if user and len(user) >= 16 and not placeholder(user):
+        return True
+    return bool(re.search(r"[?&][^=&\s]*(?:token|key|pass|secret|auth)[^=&\s]*=[^&\s]{8,}", rest, re.I)
+                and not placeholder(rest))
+
+
+def truncated_pem(v):
+    """A PEM header with too little base64 after it to be a key (a deliberately
+    broken fixture such as `-----BEGIN PRIVATE KEY-----\\nAAAA`)."""
+    if "-----BEGIN" not in v:
+        return False
+    body = re.sub(r"-----(?:BEGIN|END)[^-]*-----|\\n|\s", "", v)
+    return len(body) < 100
+
+
+def real_value(v, name="", quoted=None, code=False):
+    """Whether `v`, found under `name`, is a credential. `code` marks an unquoted
+    `name: value` line, where `v` can be a type or an expression in source."""
+    raw = v.strip()
+    if quoted is None:
+        quoted = len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'"
+    v = unquote(raw)
+    if not quoted:
+        v = re.sub(r"[,;]+$", "", v)  # a source line's terminator
+    if v in LIVE or raw in LIVE:
         return True
     if name and DESCRIPTOR_NAME.search(name):
         return False
+    if name and URL_NAME.search(name) and not STRONG_NAME.search(name):
+        return url_credential(v)
+    if truncated_pem(v):
+        return False
     if fixture_shaped(v) or path_shaped(v) or public_url(v):
+        return False
+    if not v.startswith("eyJ") and MEMBER_CHAIN.fullmatch(v):
+        return False
+    if code and (CAMEL_NAME.fullmatch(v) or v.rstrip("!") in TYPE_NAMES):
         return False
     # A short lowercase-hex string is a digest's fingerprint (the Supabase
     # Management API prints `external_apple_secret` as a hash prefix), not a
@@ -341,7 +415,7 @@ def scan(text, found):
 
     def kp(m):
         name, val = m.group(2), m.group(4)
-        if not SECRET_NAME.search(name) or not real_value(val, name):
+        if not SECRET_NAME.search(name) or not real_value(val, name, quoted=True):
             return m.group(0)
         found.append("the value of %s" % name)
         whole, at = m.group(0), m.start(0)
@@ -352,7 +426,7 @@ def scan(text, found):
     # nested response prints it.
     def ke(m):
         name, val = m.group(1), m.group(2)
-        if not HARD_NAME.search(name) or not real_value(val, name):
+        if not HARD_NAME.search(name) or not real_value(val, name, quoted=True):
             return m.group(0)
         found.append("the value of %s" % name)
         return m.group(0).replace(val, "<redacted>")
@@ -362,7 +436,7 @@ def scan(text, found):
     # that can hold nothing but a secret.
     def ky(m):
         name, val = m.group(2), m.group(3)
-        if not HARD_NAME.search(name) or not real_value(val, name):
+        if not HARD_NAME.search(name) or not real_value(val, name, code=True):
             return m.group(0)
         found.append("the value of %s" % name)
         return "%s%s: <redacted>" % (m.group(1), name)
@@ -385,13 +459,17 @@ if not found:
     sys.exit(0)
 
 what = "; ".join(dict.fromkeys(found))
+note = ""
+if "a private key" in found:
+    note = (" A PEM block can be a throwaway key a test generated in memory: check where it came from "
+            "(a generated keypair, a fixture, or a real credential) before raising a rotation.")
 cmd = (obj.get("tool_input") or {}).get("command", "") or ""
 cmd_line = cmd.strip().splitlines()[0][:160] if cmd.strip() else "(unknown)"
 print(json.dumps({
     "systemMessage": (
         "⚠ CREDENTIAL LEAK: a %s result carried %s. It was redacted before Claude saw it, "
-        "but the command already printed it — treat it as leaked and rotate it. Command: %s"
-        % ("Bash", what, cmd_line)
+        "but the command already printed it — treat it as leaked and rotate it.%s Command: %s"
+        % ("Bash", what, note, cmd_line)
     ),
     "hookSpecificOutput": {
         "hookEventName": "PostToolUse",
@@ -401,8 +479,8 @@ print(json.dumps({
             "redaction, so it must be treated as leaked. Tell the user NOW, in your next message, which "
             "credential leaked and that it needs rotating — do not wait for the end of the task. Do not "
             "re-run the command to look at the value. Capture a credential with $(...) or redirect it to a "
-            "file, and inspect it with sed 's/:[^:@]*@/:<redacted>@/' or sed 's/=.*/=<redacted>/'."
-            % what
+            "file, and inspect it with sed 's/:[^:@]*@/:<redacted>@/' or sed 's/=.*/=<redacted>/'.%s"
+            % (what, note)
         ),
         "updatedToolOutput": updated,
     },
