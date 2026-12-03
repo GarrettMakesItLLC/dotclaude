@@ -11,6 +11,8 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 # Lift records are durable state; the tests must never touch the real one.
 export FLEET_MERGE_STATE_DIR="$TMP/state"
+export FLEET_HOLDER=test/holder
+unset FLEET_LEASE_REF_PREFIX
 fail=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fail=1; }
@@ -51,6 +53,14 @@ if [ "$put" = 1 ]; then
   exit 0
 fi
 case "$path" in
+  # The integrator lease: held by this test's holder unless STUB_LEASE says otherwise.
+  */git/ref/fleet-lease/integrator)
+    case "${STUB_LEASE:-held}" in
+      absent) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+      unreadable) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
+      *) echo leasesha ;;
+    esac ;;
+  */git/commits/leasesha) printf 'fleet-lease: integrator\nholder: %s\ntaken-at: 2026-01-01T00:00:00Z\n' "${STUB_LEASE_HOLDER:-$FLEET_HOLDER}" ;;
   */issues/comments/*) jq -r .body "$STUB_DIR/comment.json" ;;
   */pulls/*) printf '{"head":{"sha":"%s","ref":"%s"},"base":{"ref":"%s"},"state":"open"}\n' "$STUB_HEAD" "${STUB_HEAD_REF:-feat/x}" "${STUB_BASE_REF:-dev}" ;;
   # The base's manifest is `manifest`; a head that changed its own is `manifest-head`.
@@ -92,6 +102,27 @@ for case in '.sha="bbbb"|sha mismatch' '.full=false|--job subset' '.treeClean=fa
 done
 rm -f "$TMP/verdict.json"; run
 [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "refuses a missing verdict file" || bad "missing verdict: rc=$RC"
+
+echo "fleet-merge: only the integrator lease holder merges (#624)"
+posts() { grep -c -- '-X POST' "$TMP/calls" || true; }
+unmoved() { [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && [ "$(posts)" = 0 ] && grep -q "$1" <<<"$OUT"; }
+verdict '.'
+STUB_LEASE_HOLDER=other/box run
+unmoved "held by 'other/box'" && ok "refuses a lease held by another holder, writing nothing" || bad "held by other: rc=$RC $OUT"
+STUB_LEASE_HOLDER=other/box run --dry-run
+unmoved "held by 'other/box'" && ok "--dry-run reports the same refusal" || bad "dry-run held by other: rc=$RC $OUT"
+STUB_LEASE=absent run
+unmoved "nobody holds the integrator lease" && ok "refuses a free lease" || bad "absent lease: rc=$RC $OUT"
+STUB_LEASE=unreadable run
+unmoved "cannot read the integrator lease" && ok "refuses when the lease cannot be read" || bad "unreadable lease: rc=$RC $OUT"
+STUB_LEASE_HOLDER=named/holder run --holder named/holder
+[ "$RC" = 0 ] && grep -q 'held by named/holder' <<<"$OUT" && ok "--holder names the identity the lease was taken under" || bad "--holder: rc=$RC $OUT"
+# The holder fleet-lease.sh records by default is the one fleet-merge.sh compares.
+# shellcheck source=bin/lib/fleet-holder.sh
+. "$HERE/lib/fleet-holder.sh"
+me="$(default_holder)"
+FLEET_HOLDER='' STUB_LEASE_HOLDER="$me" run
+[ "$RC" = 0 ] && ok "with no FLEET_HOLDER the default <host>/<user> matches" || bad "default holder: rc=$RC $OUT"
 
 echo "fleet-merge: the job list is the BASE's manifest, not the head's"
 # A head that drops a failing job from its own manifest, then runs the replica on

@@ -362,7 +362,10 @@ if claude_mcp_has_upload_post="$(python3 -c "import json,os; print('upload-post'
 fi
 
 hooks_path="$(git config core.hooksPath 2>/dev/null || true)"
-if [ -n "$hooks_path" ]; then
+hooks_rel="$(hooks_path_relative_fix "$ROOT" "$main_tree")"
+if [ -n "$hooks_rel" ]; then
+  bad "core.hooksPath is absolute ($hooks_path) — every worktree runs the main checkout's hooks, not its own" "git -C $main_tree config core.hooksPath $hooks_rel"
+elif [ -n "$hooks_path" ]; then
   if [ -d "$ROOT/$hooks_path" ] || [ -d "$hooks_path" ]; then
     ok "git hooks active ($hooks_path)"
   else

@@ -483,7 +483,9 @@ def emitter(stage):
     if re.match(r"^[\w.-]*db-url(\.sh)?$", w):
         return "`%s` prints a database URL with its password" % w
     if w == "railway" and plain[:1] and plain[0] in ("variables", "variable", "vars"):
-        if not any(a in ("--set", "-s", "--set-from-stdin") or a.startswith("--set=") for a in args) \
+        flags = args[:args.index("--")] if "--" in args else args
+        if not any(a in ("--help", "-h") for a in flags) \
+                and not any(a in ("--set", "-s", "--set-from-stdin") or a.startswith("--set=") for a in args) \
                 and not (plain[1:2] and plain[1] in ("set", "delete", "rm")):
             return "`railway variables` prints every variable's value"
     if w == "vercel" and plain[:2] == ["env", "pull"]:

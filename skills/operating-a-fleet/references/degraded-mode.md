@@ -40,7 +40,8 @@ once, merged once.
 7. **`ALL GREEN @ <sha>`, then `fleet-merge.sh`.** The authorization is the `verdict.json` that
    `ci-replica.sh` writes into its log dir, not the comment. The comment reports it: quote each
    verdict's path and the `sha256=` line its run printed. Merge with
-   `fleet-merge.sh <PR> --verdict <logdir>/verdict.json`, repeating `--verdict` once per file when the
+   `fleet-merge.sh <PR> --verdict <logdir>/verdict.json` (it refuses, writing nothing, unless this
+   machine holds the repo's integrator lease), repeating `--verdict` once per file when the
    jobs were split across machines. One verdict must come from a full run (no `--job`); a lone `--job`
    verdict refuses and names the local jobs it leaves uncovered. Several verdicts authorize together
    only when every one is for the PR's current head and measured a clean tree, all ran the same
