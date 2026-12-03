@@ -63,6 +63,14 @@
 # "Upgrade to GitHub Pro" 403; that is read as "no gating rulesets", so nothing is
 # lifted and the merge is still pinned to the verdict SHA.)
 #
+# Nothing is published or lifted unless this machine holds the repo's integrator
+# lease (`fleet-lease.sh take integrator --repo OWNER/NAME`, remote ref
+# refs/fleet-lease/integrator). A free lease, one held by another holder (stale or
+# not: `fleet-lease.sh release --force --reason` is the way past it) or one that
+# cannot be read all refuse, so a `take` that failed cannot be followed by a merge.
+# The holder compared is FLEET_HOLDER or --holder, else <host>/<user>, as
+# fleet-lease.sh records it.
+#
 # Then it lifts every ruleset on the base branch that carries a merge gate
 # (required checks, merge queue, pull request rule) by adding an OrganizationAdmin
 # bypass, merges pinned to the verdict SHA, restores each ruleset's original
@@ -81,7 +89,7 @@
 #                  [--repo OWNER/NAME]
 #                  [--manifest-path .claude/ci-replica.json]
 #                  [--allow-not-run JOB]... [--method squash|merge|rebase] [--title T]
-#                  [--dry-run]
+#                  [--holder ID] [--dry-run]
 #
 # --dry-run checks the verdict and names the rulesets it would lift, and changes
 # nothing.
@@ -103,12 +111,16 @@
 # Exit: 0 merged (or dry-run clean), 1 refused, 2 usage, 3 merge or restore failed.
 set -uo pipefail
 
-usage() { sed -n '2,105p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+# shellcheck source=bin/lib/fleet-holder.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/fleet-holder.sh"
+
+usage() { sed -n '2,111p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "fleet-merge: $*" >&2; exit 2; }
 refuse() { echo "fleet-merge: REFUSED — $*" >&2; exit 1; }
 
 PR="" REPO="" MANIFEST_PATH=".claude/ci-replica.json" METHOD="" TITLE="" DRY=0 ACTION=merge
 ALLOW=() VERDICTS=() ACCEPT_HEAD_MANIFEST=0
+HOLDER="${FLEET_HOLDER:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage ;;
@@ -119,6 +131,7 @@ while [ $# -gt 0 ]; do
     --accept-head-manifest) ACCEPT_HEAD_MANIFEST=1; shift ;;
     --method) METHOD="${2:-}"; shift 2 ;;
     --title) TITLE="${2:-}"; shift 2 ;;
+    --holder) HOLDER="${2:-}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --restore-pending) ACTION=restore; shift ;;
     --list-pending) ACTION=list; shift ;;
@@ -406,6 +419,32 @@ done <<<"$ATTRIB"
 for f in "${VERDICTS[@]}"; do
   echo "fleet-merge:   verdict file $f: machine $(jq -r '.machine // "unrecorded"' "$f")"
 done
+
+# require_lease: the integrator lease is what serializes merges across machines,
+# and a caller can reach this line after a `take` that was refused. So it is read
+# here, not trusted.
+require_lease() {
+  local prefix ref err sha message holder take
+  prefix="${FLEET_LEASE_REF_PREFIX:-refs/fleet-lease}"
+  ref="${prefix#refs/}/integrator"
+  [ -n "$HOLDER" ] || HOLDER="$(default_holder)"
+  take="fleet-lease.sh take integrator --repo $REPO"
+  err="$(mktemp)"
+  if ! sha="$(gh api "repos/$REPO/git/ref/$ref" --jq .object.sha 2>"$err")"; then
+    if grep -qF 'HTTP 404' "$err"; then
+      rm -f "$err"; refuse "nobody holds the integrator lease on $REPO. Take it first and check its exit code: $take"
+    fi
+    cat "$err" >&2; rm -f "$err"; refuse "cannot read the integrator lease on $REPO, so it cannot be shown that this machine holds it"
+  fi
+  rm -f "$err"
+  message="$(gh api "repos/$REPO/git/commits/$sha" --jq .message)" \
+    || refuse "cannot read the integrator lease commit $sha on $REPO"
+  holder="$(sed -n 's/^holder: //p' <<<"$message" | head -1)"
+  [ "$holder" = "$HOLDER" ] \
+    || refuse "the integrator lease on $REPO is held by '${holder:-unknown}', not '$HOLDER' ($(sed -n 's/^taken-at: /taken /p' <<<"$message" | head -1)). See: fleet-lease.sh status integrator --repo $REPO"
+  echo "fleet-merge: integrator lease on $REPO is held by $holder"
+}
+require_lease
 
 # Rulesets on the base branch that gate a merge. Organization-level ones are
 # the trap: lifting only the repo's leaves "Required status check ... is failing"

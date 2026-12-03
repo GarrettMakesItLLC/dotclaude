@@ -18,6 +18,8 @@
 #     husky's shim directory is gitignored, so it exists only where an install
 #     ran. Commits then skip gitleaks and lint-staged with no error. The shims
 #     are copied from the main checkout.
+#   * Another tree's hooks. An ABSOLUTE `core.hooksPath` into the main checkout,
+#     in the shared config, is rewritten to the relative path for every worktree.
 #   * No per-app env files (`worktree.envFiles`), copied from the main checkout
 #     when absent. The root `.env` is never in that list by convention: it can
 #     hold live database URLs, and an agent worktree should not inherit them.
@@ -82,6 +84,17 @@ cd "$target"
 
 manifest_find "$target" >/dev/null || { warn "no .claude/repo.json in $target — this repo has not opted in; run its own bin/setup-worktree.sh if it has one."; exit 1; }
 main_tree="$(main_tree_of "$target")" || { warn "$target is not inside a git repository"; exit 1; }
+
+# Repaired before anything reads or runs a hook (see hooks_path_relative_fix).
+hooks_rel="$(hooks_path_relative_fix "$target" "$main_tree")"
+if [ -n "$hooks_rel" ]; then
+  if ((check_only)); then
+    warn "core.hooksPath is an absolute path into $main_tree, so worktrees run the main checkout's hooks. Repair:  git -C $main_tree config core.hooksPath $hooks_rel"
+    exit 1
+  fi
+  git -C "$target" config --local core.hooksPath "$hooks_rel"
+  say "core.hooksPath was an absolute path into $main_tree; restored to the relative '$hooks_rel'"
+fi
 
 if [ "$main_tree" = "$target" ]; then
   ((check_only)) || say "$target is the main checkout, nothing to bootstrap." >&2

@@ -54,12 +54,8 @@ usage() {
   exit "${1:-1}"
 }
 
-default_holder() {
-  local host user
-  host="$(uname -n 2>/dev/null || echo unknown-host)"
-  user="$(id -un 2>/dev/null || echo unknown-user)"
-  printf '%s/%s' "${host%%.*}" "$user"
-}
+# shellcheck source=bin/lib/fleet-holder.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/fleet-holder.sh"
 
 # --- argument parsing -------------------------------------------------------
 [ $# -ge 1 ] || usage 1

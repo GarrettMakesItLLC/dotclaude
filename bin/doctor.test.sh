@@ -90,6 +90,24 @@ touch "$R/.worktrees/w/hard"
 RUN_DIR="$R/.worktrees/w" run
 grep -q 'no root .env — correct in a worktree' <<<"$OUT" && ! grep -q '! .env missing' <<<"$OUT" && ok "noted, not warned" || bad "$OUT"
 
+echo "doctor: an absolute core.hooksPath into the main checkout is a blocker (#625)"
+main_abs="$(cd "$R" && pwd -P)"
+mkdir -p "$R/.husky/_"
+git -C "$R" config core.hooksPath "$main_abs/.husky/_"
+RUN_DIR="$R/.worktrees/w" run
+[ "$RC" = 1 ] && grep -q '✗.*core.hooksPath is absolute' <<<"$OUT" && grep -q 'config core.hooksPath .husky/_' <<<"$OUT" \
+  && ok "flagged from a worktree, with the relative fix" || bad "absolute hooksPath: rc=$RC $OUT"
+run
+grep -q '✗.*core.hooksPath is absolute' <<<"$OUT" && ok "flagged from the main checkout too" || bad "absolute in main: $OUT"
+git -C "$R" config core.hooksPath .husky/_
+run
+grep -q '✓.*git hooks active (.husky/_)' <<<"$OUT" && ok "the relative path passes" || bad "relative: $OUT"
+git -C "$R" config core.hooksPath "$main_abs/.git/hooks"
+run
+! grep -q 'core.hooksPath is absolute' <<<"$OUT" && ok "the shared .git/hooks directory is not flagged" || bad "git dir: $OUT"
+git -C "$R" config --unset core.hooksPath
+rmdir "$R/.husky/_" "$R/.husky"
+
 echo "doctor: NODE_AUTH_TOKEN is judged by a registry GET, not by its source"
 cat >"$TMP/registry.py" <<'PY'
 import sys

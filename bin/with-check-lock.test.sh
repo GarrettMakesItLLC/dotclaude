@@ -59,7 +59,9 @@ done
 echo "with-check-lock: a writer excludes readers"
 ex="$TMP/excl"; mkdir -p "$ex"
 "$LOCK" --writer bash -c "probe '$ex/w' 1" >/dev/null & wpid=$!
-sleep 0.3
+# The reader starts only once the writer is inside its window: a fixed sleep
+# lets a slow runner's reader take the lock first.
+for _ in $(seq 1 200); do [ -s "$ex/w.start" ] && break; sleep 0.05; done
 "$LOCK" bash -c "probe '$ex/r' 0.1" >/dev/null & rpid=$!
 wait "$wpid" "$rpid"
 [ "$(cat "$ex/r.start")" -ge "$(cat "$ex/w.end")" ] && ok "the reader started after the writer released" || bad "reader ran inside the writer's window"
@@ -294,18 +296,23 @@ grep -q 'all 1 check slots busy' <<<"$out" && grep -q 'slot 1:' <<<"$out" && ! g
 kill -TERM "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
 newlock
 fifo="$TMP/fifo"; mkdir -p "$fifo"
-CHECK_SLOTS=1 "$LOCK" sleep 3 >/dev/null 2>&1 & hp=$!
+# The holder leaves only when told, after both waiters are demonstrably queued
+# (each by its first heartbeat). A holder on a timer can release while the second
+# waiter is still starting, which a slow runner turns into a barge past the first.
+CHECK_SLOTS=1 "$LOCK" bash -c "while [ ! -e '$fifo/release' ]; do sleep 0.1; done" >/dev/null 2>&1 & hp=$!
 wait_stamp "$CHECK_LOCK_DIR/check.1.info" "$hp"
+queued() { for _ in $(seq 1 150); do grep -q 'waiting' "$1" 2>/dev/null && return 0; sleep 0.1; done; bad "$2 never queued"; }
+since=$SECONDS
 CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/a' 0.5" >"$fifo/a.out" 2>&1 & ap=$!
-# The newcomer starts only once the first waiter is demonstrably queued (its first
-# heartbeat), never after a fixed sleep a loaded box can overrun.
-for _ in $(seq 1 150); do grep -q 'waiting' "$fifo/a.out" 2>/dev/null && break; sleep 0.1; done
-grep -q 'waiting' "$fifo/a.out" || bad "the first waiter never queued"
-CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/b' 0.1" >/dev/null 2>&1 & bp=$!
+queued "$fifo/a.out" "the first waiter"
+CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/b' 0.1" >"$fifo/b.out" 2>&1 & bp=$!
+queued "$fifo/b.out" "the newcomer"
+: >"$fifo/release"
+waited=$((SECONDS - since))
 wait "$hp" "$ap" "$bp"
 [ "$(cat "$fifo/b.start")" -ge "$(cat "$fifo/a.end")" ] && ok "a narrowed semaphore admits waiters in arrival order" || bad "the newcomer ran ahead of the queued waiter"
 beats="$(grep -c 'waiting' "$fifo/a.out")"
-[ "$beats" -le 5 ] && ok "no spinning: $beats heartbeat(s) for a ~2s wait" || bad "$beats heartbeats for a ~2s wait"
+[ "$beats" -le $((waited + 2)) ] && ok "no spinning: $beats heartbeat(s) for a ~${waited}s wait" || bad "$beats heartbeats for a ~${waited}s wait"
 
 echo "with-check-lock: a wall-clock jump mid-wait does not cause an early give-up"
 newlock

@@ -263,6 +263,24 @@ mv "$TMP/gmi.env.away" "$HOME/.config/secrets/gmi.env"
 run "$N/.worktrees/w"
 ! grep -q 'no GitHub Packages token' <<<"$OUT" && ok "gmi.env holding the PAT silences the token nudge" || bad "token nudge: $OUT"
 
+echo "setup-worktree: an absolute core.hooksPath into the main checkout (#625)"
+K="$TMP/hp"
+mk_mirror "$K" '{ "worktree": { "strategy": "mirror" } }'
+K="$(cd "$K" && pwd -P)"
+git -C "$K" config core.hooksPath "$K/.husky/_"
+run --check "$K/.worktrees/w"
+[ "$RC" = 1 ] && grep -q 'config core.hooksPath .husky/_' <<<"$OUT" && [ "$(git -C "$K" config core.hooksPath)" = "$K/.husky/_" ] \
+  && ok "--check names the repair and writes nothing" || bad "check: rc=$RC $OUT"
+run "$K/.worktrees/w"
+[ "$(git -C "$K" config core.hooksPath)" = .husky/_ ] && grep -q "restored to the relative '.husky/_'" <<<"$OUT" \
+  && ok "bootstrap restores the relative path" || bad "repair: rc=$RC $(git -C "$K" config core.hooksPath) $OUT"
+git -C "$K" config core.hooksPath "$K/.husky/_"
+run "$K"
+[ "$RC" = 0 ] && [ "$(git -C "$K" config core.hooksPath)" = .husky/_ ] && ok "so does a run on the main checkout" || bad "main repair: rc=$RC $OUT"
+git -C "$K" config core.hooksPath /opt/hooks
+run "$K"
+[ "$(git -C "$K" config core.hooksPath)" = /opt/hooks ] && ok "a hooks directory outside the checkout is left alone" || bad "outside: $OUT"
+
 echo "setup-worktree: a repo with no manifest is refused"
 git init -q "$TMP/none"
 run "$TMP/none"

@@ -92,6 +92,22 @@ main_tree_of() {
   (cd "$(dirname "$common")" && pwd)
 }
 
+# core.hooksPath lives in the config every worktree shares, so an ABSOLUTE value
+# pointing into the main checkout's tree makes each worktree run the main
+# checkout's hooks instead of its own branch's. Prints the relative spelling when
+# <dir>'s repo has that fault, nothing otherwise. A path under .git/ is not the
+# fault: that directory is shared by design.
+hooks_path_relative_fix() {  # hooks_path_relative_fix <dir> <main-tree>
+  local value rel
+  value="$(git -C "$1" config --local --get core.hooksPath 2>/dev/null)" || return 0
+  case "$value" in
+    "$2"/*) rel="${value#"$2"/}" ;;
+    *) return 0 ;;
+  esac
+  case "$rel" in .git/*) return 0 ;; esac
+  printf '%s\n' "${rel%/}"
+}
+
 # Make ~/.bashrc source <file>, once — a line already sourcing it under its
 # `$HOME/...` spelling counts, which is how a repo's own older scripts wrote
 # it. Inserted ABOVE the
