@@ -59,7 +59,9 @@ done
 echo "with-check-lock: a writer excludes readers"
 ex="$TMP/excl"; mkdir -p "$ex"
 "$LOCK" --writer bash -c "probe '$ex/w' 1" >/dev/null & wpid=$!
-sleep 0.3
+# The reader starts only once the writer is inside its window: a fixed sleep
+# lets a slow runner's reader take the lock first.
+for _ in $(seq 1 200); do [ -s "$ex/w.start" ] && break; sleep 0.05; done
 "$LOCK" bash -c "probe '$ex/r' 0.1" >/dev/null & rpid=$!
 wait "$wpid" "$rpid"
 [ "$(cat "$ex/r.start")" -ge "$(cat "$ex/w.end")" ] && ok "the reader started after the writer released" || bad "reader ran inside the writer's window"
