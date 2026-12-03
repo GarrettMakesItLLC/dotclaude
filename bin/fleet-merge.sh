@@ -114,7 +114,7 @@ set -uo pipefail
 # shellcheck source=bin/lib/fleet-holder.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/fleet-holder.sh"
 
-usage() { sed -n '2,114p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,111p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "fleet-merge: $*" >&2; exit 2; }
 refuse() { echo "fleet-merge: REFUSED — $*" >&2; exit 1; }
 
