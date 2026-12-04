@@ -237,6 +237,17 @@ run "$Y"
 [ ! -e "$Y/apps/web/node_modules/.bin" ] && ok "its now-dangling .bin link is removed" || bad ".bin left: $(ls -la "$Y/apps/web/node_modules/.bin" 2>&1)"
 grep -qx 'bar' "$Y/.exempt" && ok "postSteps are told which packages the branch moved" || bad "exempt: $(cat "$Y/.exempt" 2>&1)"
 
+echo "setup-worktree: mirror — a nested package moved while a same-named copy did not"
+N="$TMP/nested"
+mk_mirror "$N" '{ "worktree": { "strategy": "mirror",
+  "postSteps": ["printf %s \"$SETUP_WORKTREE_EXEMPT\" >\"$WORKTREE/.exempt\""] } }'
+Z="$N/.worktrees/w"
+echo '{ "lockfileVersion": 3, "packages": { "apps/web/node_modules/foo": { "version": "1.0.0" }, "apps/web/node_modules/bar": { "version": "1.0.0" }, "node_modules/zed/node_modules/bar": { "version": "0.5.0" } } }' >"$N/package-lock.json"
+git -C "$N" commit -qam "two copies of bar"
+echo '{ "lockfileVersion": 3, "packages": { "apps/web/node_modules/foo": { "version": "1.0.0" }, "apps/web/node_modules/bar": { "version": "2.0.0" }, "node_modules/zed/node_modules/bar": { "version": "0.5.0" } } }' >"$Z/package-lock.json"
+run "$Z"
+grep -qx 'bar' "$Z/.exempt" && ok "the moved nested package is exempt" || bad "exempt: $(cat "$Z/.exempt" 2>&1) $OUT"
+
 echo "setup-worktree: mirror — a check-lock timeout is named, not blamed on the source"
 L="$TMP/lock"
 mk_mirror "$L" '{ "worktree": { "strategy": "mirror" } }'
