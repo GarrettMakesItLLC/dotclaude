@@ -22,6 +22,40 @@ plugin costs context on every turn whether or not it is used. Enable a plugin
 only for a stack I actually deploy, and prefer one that ships skills over one
 that ships agents. Where two plugins overlap, keep the cheaper one.
 
+### Project-scoped plugins
+
+These are not in the global `enabledPlugins`: each lists dozens of skills (and,
+for the knowledge-work ones, OAuth connectors) in every session. A repo that uses
+one enables it in its own `.claude/settings.json`; the marketplaces stay declared
+globally so the reference resolves.
+
+```json
+{ "enabledPlugins": { "hyperframes@claude-plugins-official": true } }
+```
+
+| Plugin | Enable in |
+|--------|-----------|
+| `small-business@knowledge-work-plugins` | RedThreadEvents (`.claude/skills/producing-an-event`) |
+| `operations@knowledge-work-plugins` | RedThreadEvents (`.claude/skills/producing-an-event`) |
+| `hyperframes@claude-plugins-official` | MuscleBuddy (`scripts/marketing/youtube/kit`) |
+| `legal@knowledge-work-plugins` | no repo references it |
+| `marketing-skills@marketingskills` | no repo references it |
+
+A repo that enables `small-business` gets its `canva` connector beside the global
+`canva` plugin's.
+
+### MCP servers and permissions
+
+- `deniedMcpServers` in `settings.json` switches off a single plugin server
+  without disabling its plugin: `plugin:prisma:Prisma-Local` stalls session start,
+  while `Prisma-Remote` stays.
+- Railway is served by the `railway` plugin only; `bootstrap.sh` removes a
+  hand-registered `railway` server once the plugin's is connected.
+- `permissions.deny` holds exact force-push-to-`main` and `rm -rf` of `/` and `~`
+  forms, behind the hooks. Secrets files have no `Read` deny rule: Claude Code
+  applies those to Bash readers too, which blocks the name-only and redacted forms.
+  `secret-read-guard.sh` is that guard.
+
 ### Deliberately not enabled
 
 The official marketplace carries 200+ plugins; these are the near-misses, and
@@ -42,13 +76,13 @@ the reason each stays out is the rule for anything like it:
 
 ### Third-party marketplaces
 
-Five marketplaces outside `claude-plugins-official` are enabled, each because it fills a gap the official set doesn't: `impeccable` (design critique/polish), `ui-ux-pro-max` (design reference database), `marketingskills`, `knowledge-work-plugins` (business operations), and `upload-post` (social publishing workflows).
+Five marketplaces outside `claude-plugins-official` are declared, each because it fills a gap the official set doesn't: `impeccable` (design critique/polish), `ui-ux-pro-max` (design reference database), `marketingskills`, `knowledge-work-plugins` (business operations), and `upload-post` (social publishing workflows).
 
 **`marketing-skills` (`coreyhaines31/marketingskills`, MIT)** — ~50 skills across CRO, copywriting, paid ads, ad creative, SEO and AI SEO, programmatic SEO, site architecture, schema, analytics, attribution, lifecycle and cold email, SMS, pricing, offers, paywalls, onboarding, signup, churn prevention, referrals, PR, launches, and customer research. Enabled because the whole marketing and growth axis had no coverage in this config at all: `running-an-audit` can now *find* an ads/conversion or GEO problem, and nothing here knew how to fix one.
 
 It is the largest single addition to the skill listing, which is the cost — its descriptions load at session start like any plugin's. Accepted because the alternative is the same content re-derived per session from a model's priors, which is exactly the AI-slop failure `avoiding-ai-slop` exists to prevent. Where its skills and this config's rules disagree, this config wins: `avoiding-ai-slop` governs drafted prose, `content-drafting` governs the four product repos' content pipeline, and `legal-compliance.md`'s substantiation bar governs any comparative or performance claim before it is published.
 
-**`knowledge-work-plugins` (`anthropics/knowledge-work-plugins`, Apache-2.0)** — first-party Anthropic marketplace; three of its plugins are enabled:
+**`knowledge-work-plugins` (`anthropics/knowledge-work-plugins`, Apache-2.0)** — first-party Anthropic marketplace; three of its plugins are used, per project:
 
 - `small-business` — ~45 skills for running a services business: `proposal-builder`, `contract-review`, `crm-autopilot`, `invoice-chase`, `cash-flow-snapshot`, `month-end-prep`, `payroll-prep`, `hiring-screener`, `inventory-planner`, `review-reputation`, `social-content-engine`, `ad-manager`, and the `monday-brief`/`business-pulse` weekly reviews. It covers the company-operations half of RedThreadEvents' scope (clients, contracts, financials, inventory, staffing) that the product code models but no skill here knew how to *do*.
 - `legal` — `review-contract`, `triage-nda`, `signature-request`, `compliance-check`, `vendor-check`. Drafts and flags; it is not legal advice, and a client-facing contract template still gets a lawyer's pass. `legal-compliance.md` governs anything published.
@@ -58,7 +92,7 @@ Each plugin bundles vendor-hosted OAuth MCP connectors (QuickBooks, Stripe, HubS
 
 **`upload-post` (`Upload-Post/upload-post-plugin`, MIT)** — Upload-Post's own plugin: `schedule-campaign`, `posting-queue`, `repurpose-video` (long-form → shorts), `manage-comments`, `autodm-setup`, `analyze-performance`. It wraps the same `https://mcp.upload-post.com/mcp` endpoint RedThreadEvents already publishes through, so it adds workflows, not a vendor. Transcription for `repurpose-video` is bring-your-own.
 
-**From `claude-plugins-official`, for creative production:** `hyperframes` (HTML-to-video: event promos and recap reels, deterministic and free). Canva comes through `small-business` (its `canva` connector and `canva-creator` skill), not the standalone `canva` plugin: that one is a `git-subdir` source whose install fails on a `.git/index.lock` race inside the harness's temp clone (#462). `hyperframes` is the one video pipeline — `remotion-dev/skills` does the same job and ships no marketplace manifest.
+**From `claude-plugins-official`, for creative production:** `hyperframes` (HTML-to-video: event promos and recap reels, deterministic and free). Canva comes from the `canva` plugin, enabled globally. `hyperframes` is the one video pipeline — `remotion-dev/skills` does the same job and ships no marketplace manifest.
 
 **`email-marketing-bible` (`CosmoBlk/email-marketing-bible`, MIT)** — not a plugin (plain repo, no marketplace manifest), so `bootstrap.sh`'s `EXTERNAL_SKILLS` clones it into `~/.claude/skills/` and refreshes it on each run. A condensed operating manual: deliverability triage, flow recipes, compliance gates, and a pre-send safety checklist. It complements rather than duplicates `running-an-audit`'s `email-deliverability.md` — that file audits sending-domain architecture, DNS authentication, and routing; this one covers flow content, copy, benchmarks, and the send decision. Its benchmark figures are dated and vendor-sourced: verify before citing one, the same rule as `competitor-analysis.md`'s provenance discipline.
 
@@ -295,7 +329,7 @@ Supabase and Vercel also exist as claude.ai connectors. Use the **plugin** MCPs
 for both — one source per service, so tool names stay predictable.
 
 Google is the other way round: use the **claude.ai** connectors above, never the
-`small-business` plugin's `google-drive`, `google-calendar` or `gmail` servers
+`small-business` plugin's (where a repo enables it) `google-drive`, `google-calendar` or `gmail` servers
 (`mcp__plugin_small-business_google-*`, `…_gmail__*`). Those servers
 authenticate by dynamic client registration, which Google's auth server refuses
 (`Incompatible auth server: does not support dynamic client registration`), so
