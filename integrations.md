@@ -33,13 +33,16 @@ globally so the reference resolves.
 { "enabledPlugins": { "hyperframes@claude-plugins-official": true } }
 ```
 
-| Plugin | Repos that use it |
-|--------|-------------------|
-| `small-business@knowledge-work-plugins` | RedThreadEvents |
-| `operations@knowledge-work-plugins` | RedThreadEvents |
-| `legal@knowledge-work-plugins` | RedThreadEvents (contract work) |
-| `marketing-skills@marketingskills` | MuscleBuddy, RedThreadEvents, AdventureOS |
-| `hyperframes@claude-plugins-official` | MuscleBuddy, RedThreadEvents |
+| Plugin | Enable in |
+|--------|-----------|
+| `small-business@knowledge-work-plugins` | RedThreadEvents (`.claude/skills/producing-an-event`) |
+| `operations@knowledge-work-plugins` | RedThreadEvents (`.claude/skills/producing-an-event`) |
+| `hyperframes@claude-plugins-official` | MuscleBuddy (`scripts/marketing/youtube/kit`) |
+| `legal@knowledge-work-plugins` | no repo references it |
+| `marketing-skills@marketingskills` | no repo references it |
+
+A repo that enables `small-business` gets its `canva` connector beside the global
+`canva` plugin's.
 
 ### MCP servers and permissions
 
