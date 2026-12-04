@@ -138,10 +138,10 @@ Durable cross-repo knowledge — what was decided, what was learned, what is loa
 
 ## Communication
 
-Terse. Short sentences, no filler, no restating my request back to me. Reading your output costs me more than writing it costs you.
+Reading your output costs me more than writing it costs you.
 
 - **Say only what I have to act on** — a question, a blocker, or a decision that's mine. Carry everything needed to answer it in one pass: what's stuck, what you already tried, the options, your recommendation.
-- **No recaps.** The session summary, the diff, and the PR are the record.
+- **The record is the session summary, the diff, and the PR.** Don't repeat it.
 - **No next-steps lists, no `(you)`/`(me)` tags.** If you're going to do it, do it.
 - **Work quietly.** Stop when you need me or when it's done, not to report progress.
 - Exploratory question ⇒ a recommendation and the main tradeoff, 2–3 sentences. Don't implement until I agree.

@@ -438,12 +438,30 @@ if [ -e "$CLAUDE_DIR/skills/graphify" ] || [ -L "$CLAUDE_DIR/skills/graphify" ];
 fi
 
 # --------------------------------------------------------------------------
+# Railway has one MCP server: the `railway` plugin's. A hand-registered
+# user-scope `railway` (`railway mcp`) duplicates it. It is removed only once the
+# plugin's server is connected, so a machine is never left with neither.
+# --------------------------------------------------------------------------
+if command -v claude >/dev/null 2>&1; then
+  hand_railway="$(claude mcp get railway 2>/dev/null || true)"
+  if grep -q 'Scope: User config' <<<"$hand_railway" && grep -Eq 'Args: mcp$' <<<"$hand_railway"; then
+    plugin_railway="$(claude mcp get plugin:railway:railway 2>/dev/null || true)"
+    if grep -Eq 'Status:.*Connected' <<<"$plugin_railway"; then
+      echo "→ Removing duplicate MCP: railway (the railway plugin serves it)"
+      claude mcp remove --scope user railway || echo "  WARNING: could not remove it — run \`claude mcp remove --scope user railway\`" >&2
+    else
+      echo "  NOTE: authenticate the railway plugin's MCP (\`/mcp\`), then re-run bootstrap to drop the duplicate \`railway\` server"
+    fi
+  fi
+fi
+
+# --------------------------------------------------------------------------
 # Plugins are declared in settings.json (enabledPlugins + extraKnownMarketplaces).
 # Claude Code auto-installs them on first launch from the official marketplace.
 # --------------------------------------------------------------------------
 echo
 echo "→ Plugins declared in settings.json (auto-install on next \`claude\` launch):"
-grep -E '@claude-plugins-official' "$REPO_DIR/settings.json" | sed -E 's/[[:space:]]*"([^"]+)".*/    \1/'
+grep -E '@claude-plugins-official": true' "$REPO_DIR/settings.json" | sed -E 's/[[:space:]]*"([^"]+)".*/    \1/'
 
 # --------------------------------------------------------------------------
 # Browser MCPs, registered directly instead of through their marketplace
