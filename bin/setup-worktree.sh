@@ -365,17 +365,18 @@ if [ "$strategy" = mirror ]; then
       const load = (p) => {
         const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
         if (!parsed.packages) throw new Error("no packages map");
-        const out = new Map();
-        for (const [key, entry] of Object.entries(parsed.packages)) {
-          const at = key.lastIndexOf("node_modules/");
-          if (at === -1) continue;
-          out.set(key.slice(at + "node_modules/".length), entry.version ?? "");
-        }
-        return out;
+        return parsed.packages;
       };
       let a, b;
       try { a = load(process.argv[1]); b = load(process.argv[2]); } catch { console.log("ALL"); process.exit(0); }
-      for (const name of [...new Set([...a.keys(), ...b.keys()])].sort()) if (a.get(name) !== b.get(name)) console.log(name);
+      // Compared per lock key: one name can be installed at several paths, and
+      // collapsing them hides a nested copy the branch moved.
+      const moved = new Set();
+      for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        const at = key.lastIndexOf("node_modules/");
+        if (at !== -1 && a[key]?.version !== b[key]?.version) moved.add(key.slice(at + "node_modules/".length));
+      }
+      for (const name of [...moved].sort()) console.log(name);
     ' "$compare_lock" "$target/package-lock.json" 2>/dev/null || echo ALL)"
     warn "this branch's package-lock.json differs from the main tree's; the packages it moved need an install here:"
     warn "  (cd $target && ~/.claude/bin/with-check-lock.sh --writer npm ci)"
