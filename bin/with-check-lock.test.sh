@@ -296,23 +296,44 @@ grep -q 'all 1 check slots busy' <<<"$out" && grep -q 'slot 1:' <<<"$out" && ! g
 kill -TERM "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
 newlock
 fifo="$TMP/fifo"; mkdir -p "$fifo"
-# The holder leaves only when told, after both waiters are demonstrably queued
-# (each by its first heartbeat). A holder on a timer can release while the second
-# waiter is still starting, which a slow runner turns into a barge past the first.
+# The holder leaves only when told, after both waiters are blocked in the
+# kernel's flock queue. A heartbeat does not show that: the wrapper prints it on
+# a timer, whether or not the `flock` it started has reached the syscall, and a
+# newcomer that gets there first is admitted first. `slow` holds the first
+# waiter's `flock` back past its heartbeat to keep that case open.
+queued() {
+  local p
+  for _ in $(seq 1 300); do
+    for p in $(pgrep -P "$1" -x flock); do
+      [ "$(tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline" | awk '{print $NF}')" = 9 ] \
+        && grep -q 'lock' "/proc/$p/wchan" 2>/dev/null && return 0
+    done
+    sleep 0.1
+  done
+  bad "$2 never queued"
+}
+slow="$TMP/slowflock"; mkdir -p "$slow"
+cat >"$slow/flock" <<SLOW
+#!/usr/bin/env bash
+[ "\$*" = 9 ] && sleep 3
+exec "$(command -v flock)" "\$@"
+SLOW
+chmod +x "$slow/flock"
 CHECK_SLOTS=1 "$LOCK" bash -c "while [ ! -e '$fifo/release' ]; do sleep 0.1; done" >/dev/null 2>&1 & hp=$!
 wait_stamp "$CHECK_LOCK_DIR/check.1.info" "$hp"
-queued() { for _ in $(seq 1 150); do grep -q 'waiting' "$1" 2>/dev/null && return 0; sleep 0.1; done; bad "$2 never queued"; }
 since=$SECONDS
-CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/a' 0.5" >"$fifo/a.out" 2>&1 & ap=$!
-queued "$fifo/a.out" "the first waiter"
+PATH="$slow:$PATH" CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/a' 0.5" >"$fifo/a.out" 2>&1 & ap=$!
+queued "$ap" "the first waiter"
 CHECK_SLOTS=1 "$LOCK" bash -c "probe '$fifo/b' 0.1" >"$fifo/b.out" 2>&1 & bp=$!
-queued "$fifo/b.out" "the newcomer"
+queued "$bp" "the newcomer"
+# Long enough for each waiter to beat again, so the spin check has something to count.
+sleep 1.5
 : >"$fifo/release"
-waited=$((SECONDS - since))
 wait "$hp" "$ap" "$bp"
+waited=$((SECONDS - since))
 [ "$(cat "$fifo/b.start")" -ge "$(cat "$fifo/a.end")" ] && ok "a narrowed semaphore admits waiters in arrival order" || bad "the newcomer ran ahead of the queued waiter"
 beats="$(grep -c 'waiting' "$fifo/a.out")"
-[ "$beats" -le $((waited + 2)) ] && ok "no spinning: $beats heartbeat(s) for a ~${waited}s wait" || bad "$beats heartbeats for a ~${waited}s wait"
+[ "$beats" -ge 1 ] && [ "$beats" -le $((waited + 2)) ] && ok "no spinning: $beats heartbeat(s) for a ~${waited}s wait" || bad "$beats heartbeats for a ~${waited}s wait"
 
 echo "with-check-lock: a wall-clock jump mid-wait does not cause an early give-up"
 newlock
