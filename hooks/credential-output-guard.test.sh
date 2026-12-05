@@ -271,6 +271,24 @@ must_pass "DSN env name as a value (#608)" "SENTRY_DSN=SENTRY_DSN_VALUE"
 SENTRY_USER="$(rep a 16)0123456789abcdef"
 must_redact "Sentry DSN with a key (#608)" "SENTRY_DSN=https://${SENTRY_USER}@o123456.ingest.sentry.io/4506" "$SENTRY_USER" "the value of SENTRY_DSN"
 
+# #635: a committed fixture constant built from words and a numeronym. Assembled
+# at runtime so reading this file never looks like the leak it describes.
+for n in a11y e2e i18n l10n o11y k8s; do
+  decl="const SCREEN_TOKEN = '${n}-screen-token';"
+  must_pass "fixture constant with $n (#635)" "$decl"
+  must_pass "fixture constant with $n, as grep -n prints it (#635)" "e2e/axe.spec.ts:12:$decl"
+  must_pass "fixture env line with $n (#635)" "SCREEN_TOKEN=${n}-screen-token"
+done
+# ...but other digit-bearing runs, and a live value of the same shape, still redact.
+MIXED="q7x-screen-token"
+must_redact "letters-digits-letters outside the numeronym list" "const SCREEN_TOKEN = '$MIXED';" "$MIXED" "the value of SCREEN_TOKEN"
+GENERATED="a11y-$(rep Q 6)9$(rep z 6)"
+must_redact "a numeronym does not excuse a generated tail" "const SCREEN_TOKEN = '$GENERATED';" "$GENERATED" "the value of SCREEN_TOKEN"
+LIVE_NUM="e2e-live-token"
+export E2E_LIVE_TOKEN="$LIVE_NUM"
+must_redact "a live value with a numeronym" "const SCREEN_TOKEN = '$LIVE_NUM';" "$LIVE_NUM" "the value of SCREEN_TOKEN"
+unset E2E_LIVE_TOKEN
+
 # Fail open on garbage and on other tools.
 printf 'not json' | "$GUARD" >/dev/null 2>&1 || fail "garbage input did not fail open"
 out="$(printf '%s' '{"tool_name":"Read","tool_response":"x"}' | "$GUARD")"
