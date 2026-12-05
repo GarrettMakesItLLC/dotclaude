@@ -4,6 +4,13 @@
 #
 # Usage: bin/git-push.sh [any git push arguments]
 #
+# A branch named without a destination pushes to the remote branch of the SAME
+# name: git is handed `<src>:refs/heads/<src>`, because under
+# `push.default=upstream` a bare name goes to the branch's upstream, which for a
+# branch cut from `origin/dev` is `dev`. A bare invocation whose upstream is a
+# differently named `main`, `master`, `dev` or remote default branch is refused.
+# A destination named by the caller (`src:dst`) is taken as meant.
+#
 # Two failures this exists for, both of which leave the ref unmoved:
 #
 # 1. A slow pre-push hook. git opens the transport BEFORE it runs the hook, so a
@@ -58,22 +65,46 @@ verify_push_log() {
 
 remote=''
 refspecs=()
+refspec_at=()
 skip_reason=''
+bare_names_are_literal=''
 expect_value_next=0
+argv=("$@")
+index=-1
 for arg in "$@"; do
+  index=$((index + 1))
   if [ "$expect_value_next" -eq 1 ]; then expect_value_next=0; continue; fi
   case "$arg" in
-    --delete | -d) skip_reason='a deletion' ;;
+    --delete | -d) skip_reason='a deletion'; bare_names_are_literal=1 ;;
     --dry-run | -n) skip_reason='--dry-run' ;;
-    --mirror) skip_reason='--mirror' ;;
-    --all) skip_reason='--all' ;;
+    --mirror) skip_reason='--mirror'; bare_names_are_literal=1 ;;
+    --all) skip_reason='--all'; bare_names_are_literal=1 ;;
     --tags) skip_reason='--tags' ;;
     --prune) skip_reason='--prune' ;;
     -o | --push-option | --receive-pack | --exec | --repo) expect_value_next=1 ;;
     -*) ;;
-    *) if [ -z "$remote" ]; then remote="$arg"; else refspecs+=("$arg"); fi ;;
+    *) if [ -z "$remote" ]; then remote="$arg"; else refspecs+=("$arg"); refspec_at+=("$index"); fi ;;
   esac
 done
+
+# Spell out the destination of every refspec that is only a local branch name, so
+# `push.default=upstream` and `remote.<name>.push` cannot redirect it. A deletion
+# keeps the bare name: there it already means the remote branch.
+if [ -z "$bare_names_are_literal" ]; then
+  for i in "${!refspecs[@]}"; do
+    spec="${refspecs[$i]}"
+    force=''
+    case "$spec" in +*) force='+'; spec="${spec#+}" ;; esac
+    case "$spec" in *:*) continue ;; esac
+    name="${spec#refs/heads/}"
+    git show-ref --verify --quiet "refs/heads/$name" || continue
+    # A short name that is also a tag is ambiguous; git refuses it, so let it.
+    if [ "$spec" = "$name" ] && git show-ref --verify --quiet "refs/tags/$name"; then continue; fi
+    refspecs[i]="${force}${name}:refs/heads/${name}"
+    argv[refspec_at[i]]="${refspecs[$i]}"
+  done
+  set -- ${argv[@]+"${argv[@]}"}
+fi
 
 # Closed readers become ordinary write errors instead of SIGPIPE, and the output
 # is captured so nothing downstream can close the reader mid-push.
@@ -130,7 +161,8 @@ fi
 # its own name. Resolved before the push, because the hook's stdin needs the same
 # target and a detached HEAD must refuse before anything is pushed.
 branch=$(git symbolic-ref --quiet --short HEAD || true)
-if [ -z "$skip_reason" ]; then
+# --prune pushes by `push.default` too, so it gets the same refusal.
+if [ -z "$skip_reason" ] || [ "$skip_reason" = '--prune' ]; then
   if [ -z "$remote" ]; then
     remote=$(git config "branch.$branch.remote" 2>/dev/null || true)
     [ -n "$remote" ] || remote=origin
@@ -146,7 +178,20 @@ if [ -z "$skip_reason" ]; then
     case "$push_default" in
       upstream | tracking)
         upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)
-        refspecs=("${branch}:${upstream#"$remote"/}")
+        upstream="${upstream#"$remote"/}"
+        default_branch=$(git symbolic-ref --quiet --short "refs/remotes/$remote/HEAD" 2>/dev/null || true)
+        default_branch="${default_branch#"$remote"/}"
+        if [ -n "$upstream" ] && [ "$upstream" != "$branch" ]; then
+          case "$upstream" in
+            main | master | dev | "${default_branch:-main}")
+              say "✗ refusing to push: $branch tracks $remote/$upstream and push.default=$push_default,"
+              say "  so this would push its commits straight onto $upstream. Nothing was pushed."
+              say "  Push the branch under its own name: bin/git-push.sh -u $remote $branch"
+              exit 1
+              ;;
+          esac
+        fi
+        refspecs=("${branch}:${upstream}")
         ;;
       *) refspecs=("${branch}:${branch}") ;;
     esac
@@ -303,7 +348,10 @@ for spec in "${refspecs[@]}"; do
   say "    local  $src = ${local_sha:-<none>}"
   say "    remote $dst_ref = ${remote_sha:-<absent>}"
   say "    git push exited $push_status"
-  case "$(cat "$push_output")" in
+  # A ref the remote does not hold has nothing to rebase onto.
+  rejection=''
+  [ -z "$remote_sha" ] || rejection="$(cat "$push_output")"
+  case "$rejection" in
     *'[rejected]'* | *'non-fast-forward'* | *'fetch first'* | *'stale info'*)
       say "  git REJECTED this ref: the remote holds commits yours does not, so retrying changes"
       say "  nothing. Integrate first: git fetch $remote && git rebase $remote/${dst_ref#refs/heads/}"

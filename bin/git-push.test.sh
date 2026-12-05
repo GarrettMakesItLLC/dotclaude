@@ -117,5 +117,46 @@ run origin work
 [ "$RC" = 1 ] && grep -q 'mb check' <<<"$OUT" && ok "mb-verification-stale refuses" || bad "prefixed marker: rc=$RC $OUT"
 rm -f "$GD/verification-stale" "$GD/mb-verification-stale" .claude/repo.json
 
+echo "git-push: a branch cut from origin/dev never pushes onto dev under push.default=upstream (#636)"
+git push -q origin work:refs/heads/dev
+git fetch -q origin
+dev_before="$(remote_sha dev)"
+git checkout -q -b feat/cut-from-dev --track origin/dev
+git config push.default upstream
+for form in "feat/cut-from-dev" "+feat/cut-from-dev" "refs/heads/feat/cut-from-dev"; do
+  git commit -q --allow-empty -m "form $form"
+  git branch -q --set-upstream-to=origin/dev
+  : > "$HOOKLOG"
+  run -u origin "$form"
+  [ "$RC" = 0 ] && [ "$(remote_sha feat/cut-from-dev)" = "$(git rev-parse HEAD)" ] && [ "$(remote_sha dev)" = "$dev_before" ] \
+    && ok "'$form' lands on its own name; dev untouched" || bad "$form: rc=$RC dev=$(remote_sha dev) $OUT"
+  grep -q " refs/heads/feat/cut-from-dev " "$HOOKLOG" && ok "and the hook is told that destination" || bad "hook stdin: $(cat "$HOOKLOG")"
+done
+git branch -q --set-upstream-to=origin/dev
+git commit -q --allow-empty -m bare
+feature_before="$(remote_sha feat/cut-from-dev)"
+for args in "" "origin" "-u origin" "--prune origin"; do
+  : > "$HOOKLOG"
+  # shellcheck disable=SC2086
+  run $args
+  [ "$RC" = 1 ] && [ ! -s "$HOOKLOG" ] && [ "$(remote_sha dev)" = "$dev_before" ] && [ "$(remote_sha feat/cut-from-dev)" = "$feature_before" ] \
+    && grep -q 'straight onto dev' <<<"$OUT" && ok "bare '$args' is refused before anything runs" || bad "bare '$args': rc=$RC $OUT"
+done
+run origin HEAD:refs/heads/dev
+[ "$RC" = 0 ] && [ "$(remote_sha dev)" = "$(git rev-parse HEAD)" ] && ok "an explicit destination is taken as meant" || bad "explicit: rc=$RC $OUT"
+git branch -q --set-upstream-to=origin/feat/cut-from-dev
+git commit -q --allow-empty -m same-name
+run
+[ "$RC" = 0 ] && [ "$(remote_sha feat/cut-from-dev)" = "$(git rev-parse HEAD)" ] && ok "a bare push to a same-named upstream still works" || bad "same-name: rc=$RC $OUT"
+run origin feat/cut-from-dev --delete
+[ "$RC" = 0 ] && [ -z "$(remote_sha feat/cut-from-dev)" ] && ok "--delete keeps the bare name" || bad "delete: rc=$RC $OUT"
+
+echo "git-push: a rejected ref the remote lacks is not told to rebase onto it"
+run strict feat/cut-from-dev
+[ "$RC" != 0 ] && grep -q 'the push did NOT land' <<<"$OUT" && ! grep -q 'git rebase' <<<"$OUT" \
+  && ok "no rebase suggestion for an absent ref" || bad "absent-ref advice: rc=$RC $OUT"
+git config --unset push.default
+git checkout -q work
+
 [ "$fail" = 0 ] && echo "git-push: all cases passed"
 exit "$fail"

@@ -41,8 +41,8 @@
 # ~/.musclebuddy/*.env or ~/.redthread/*.env (read here, never printed). When it
 # matches no live value it is still reported unless it is fixture-shaped: a
 # known-prefix token shorter than a real one (`ghp_good`) or all-lowercase words
-# joined by `-`/`_` with no digit (`inline-expansion`). Source code and test
-# fixtures hold those, and a false leak report sends the owner to rotate a
+# joined by `-`/`_`, digits only trailing a word or inside a known numeronym
+# (`inline-expansion`, `e2e-token-1`). Source code and test fixtures hold those, and a false leak report sends the owner to rotate a
 # credential for nothing.
 #
 # The judgement is on the VALUE's shape, not only the name's. A value that is a
@@ -181,8 +181,10 @@ def live_values():
 LIVE = live_values()
 
 
-# A word: lowercase letters, at most three trailing digits (`fcm`, `token1`).
-_WORD = r"[a-z]+\d{0,3}"
+# A word: lowercase letters, at most three trailing digits (`fcm`, `token1`), or
+# one of the numeronyms fixture names are built from (`a11y`, `e2e`). The list is
+# closed: any other letters-digits-letters run reads as generated.
+_WORD = r"(?:a11y|e2e|i18n|l10n|o11y|k8s|[a-z]+\d{0,3})"
 KNOWN_AUTH_HOSTS = {
     "oauth2.googleapis.com", "accounts.google.com", "www.googleapis.com",
     "login.microsoftonline.com", "appleid.apple.com", "fcm.googleapis.com",
