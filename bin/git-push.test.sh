@@ -135,7 +135,7 @@ done
 git branch -q --set-upstream-to=origin/dev
 git commit -q --allow-empty -m bare
 feature_before="$(remote_sha feat/cut-from-dev)"
-for args in "" "origin" "-u origin"; do
+for args in "" "origin" "-u origin" "--prune origin"; do
   : > "$HOOKLOG"
   # shellcheck disable=SC2086
   run $args

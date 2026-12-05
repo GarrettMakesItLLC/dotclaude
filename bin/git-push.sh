@@ -161,7 +161,8 @@ fi
 # its own name. Resolved before the push, because the hook's stdin needs the same
 # target and a detached HEAD must refuse before anything is pushed.
 branch=$(git symbolic-ref --quiet --short HEAD || true)
-if [ -z "$skip_reason" ]; then
+# --prune pushes by `push.default` too, so it gets the same refusal.
+if [ -z "$skip_reason" ] || [ "$skip_reason" = '--prune' ]; then
   if [ -z "$remote" ]; then
     remote=$(git config "branch.$branch.remote" 2>/dev/null || true)
     [ -n "$remote" ] || remote=origin
