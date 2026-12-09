@@ -29,6 +29,14 @@ command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpeci
 command -v perl >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude worktree-cd-guard: DISABLED — perl is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude worktree-cd-guard: DISABLED — perl is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
 
 input="$(cat)"
+
+# Prefilter: the guard only judges a cd/pushd into a `.worktrees/` or
+# `.claude/worktrees/` path, so a payload without "worktrees" (or a JSON \u
+# escape that could spell it) skips the python and perl starts.
+# DOTCLAUDE_NO_PREFILTER=1 turns it off.
+if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
+  case "$input" in *worktrees*|*'\u'*) ;; *) exit 0 ;; esac
+fi
 command_str="$(printf '%s' "$input" | python3 -c '
 import json, sys
 try:

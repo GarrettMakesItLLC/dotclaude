@@ -21,6 +21,12 @@ set -uo pipefail
 command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude heredoc-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude heredoc-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
 input="$(cat)"
 
+# Prefilter: no `<<` (or JSON \u escape that could spell one) means no heredoc;
+# skip the python start. DOTCLAUDE_NO_PREFILTER=1 turns it off.
+if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
+  case "$input" in *'<<'*|*'\u'*) ;; *) exit 0 ;; esac
+fi
+
 INPUT_JSON="$input" python3 - <<'PYEOF'
 import json, os, re, sys
 

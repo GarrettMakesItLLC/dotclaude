@@ -191,6 +191,24 @@ check quiet $H 'ls'                    "$REPO" "$(b 'ls -la')"
 check quiet $H 'git status'            "$REPO" "$(b 'git status')"
 check quiet $H 'write inside .worktrees' "$REPO" "$(b "echo x > $REPO/.worktrees/held/n.txt")"
 
+# --- heredoc-guard: keyword <<, or a JSON \u escape --------------------------
+H=heredoc-guard
+check fires $H 'unquoted heredoc, $(...)' "$REPO" "$(b "cat <<EOF
+\$(whoami)
+EOF")"
+check fires $H 'escaped << (\\u003c)'    "$REPO" '{"tool_name":"Bash","cwd":"'"$REPO"'","tool_input":{"command":"cat \u003c\u003cEOF\n$(whoami)\nEOF"}}'
+check quiet $H 'quoted heredoc'          "$REPO" "$(b "cat <<'EOF'
+\$(whoami)
+EOF")"
+check quiet $H 'no heredoc'              "$REPO" "$(b 'ls -la')"
+
+# --- worktree-cd-guard: keyword worktrees, or a JSON \u escape ----------------
+H=worktree-cd-guard
+check fires $H 'cd into a gone worktree' "$REPO" "$(b "cd $REPO/.worktrees/gone && ls")"
+check fires $H 'escaped worktrees'       "$REPO" '{"tool_name":"Bash","cwd":"'"$REPO"'","tool_input":{"command":"cd '"$REPO"'/.work\u0074rees/gone && ls"}}'
+check quiet $H 'cd elsewhere'            "$REPO" "$(b 'cd /tmp && ls')"
+check quiet $H 'no cd'                   "$REPO" "$(b 'git status')"
+
 # --- worktree-bootstrap: git worktree add -------------------------------------
 H=worktree-bootstrap
 PROJ="$TMP/proj"; mkdir -p "$PROJ/bin" "$PROJ/.worktrees/wt"

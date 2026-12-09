@@ -101,8 +101,8 @@ degraded mode by accident.
 
 `report` is cache-first. A warm cache is a single small file read — tens of milliseconds, the same
 tier as the account-ledger hook. A soft-stale cache (default 30 minutes) is served immediately while a
-detached refresh updates it for the next session, so nothing waits. Only a cold cache, or one past the
-hard TTL (default 4 hours), pays the one bounded `gh api` call in the foreground — once per repo, not
+detached refresh updates it for the next session, so nothing waits. Only a cold cache, or one older than
+`FLEET_MODE_STALE_MAX` (default 24 hours), pays the one bounded `gh api` call in the foreground — once per repo, not
 once per session.
 
 ```bash
@@ -114,4 +114,4 @@ bin/fleet-mode.sh clear           # drop the cached verdict for this repo
 ```
 
 Environment overrides, for a machine that wants different timing:
-`FLEET_MODE_SOFT_TTL`, `FLEET_MODE_HARD_TTL`, `FLEET_MODE_PROBE_TIMEOUT`, `FLEET_MODE_CACHE_DIR`.
+`FLEET_MODE_SOFT_TTL`, `FLEET_MODE_STALE_MAX`, `FLEET_MODE_PROBE_TIMEOUT`, `FLEET_MODE_CACHE_DIR`.

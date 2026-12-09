@@ -56,7 +56,7 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 CACHE_DIR="${FLEET_MODE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotclaude/fleet-mode}"
 SOFT_TTL="${FLEET_MODE_SOFT_TTL:-1800}"     # serve from cache, refresh in background
-HARD_TTL="${FLEET_MODE_HARD_TTL:-14400}"    # too old to serve: re-probe in the foreground
+STALE_MAX="${FLEET_MODE_STALE_MAX:-86400}"  # older than this: re-probe in the foreground
 PROBE_TIMEOUT="${FLEET_MODE_PROBE_TIMEOUT:-8}"
 # Fetched wide, then windowed by EVENT below. A repo that deploys often fills
 # its feed with `deployment_status` and `schedule` runs, which conclude
@@ -578,18 +578,19 @@ case "$ACTION" in
   report)
     age="$(cache_age)"
     verdict=""
-    if [ -n "$age" ] && [ "$age" -lt "$HARD_TTL" ]; then
+    if [ -n "$age" ] && [ "$age" -lt "$STALE_MAX" ]; then
       verdict="$(cat "$cache_file" 2>/dev/null)"
       # Soft-stale: the answer on disk is good enough to act on now, and a
       # detached refresh makes the NEXT session's answer current. Nothing waits.
+      # The answer is served up to STALE_MAX old: a session start never blocks
+      # on a probe while any verdict under a day old exists.
       if [ -n "$verdict" ] && [ "$age" -ge "$SOFT_TTL" ] && [ -z "${FLEET_MODE_NO_REFRESH:-}" ]; then
         ( setsid "$HERE/$PROG" probe --dir "$DIR" --repo "$slug" --json \
             >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
       fi
     fi
-    # Cold, or past the hard TTL: a stale-enough answer is worse than the wait.
-    # This is the only path that costs a session anything, and it is once per
-    # repo per HARD_TTL.
+    # No verdict under STALE_MAX old: the only path that costs a session
+    # anything, once per repo per STALE_MAX.
     if [ -z "$verdict" ]; then
       verdict="$(probe)"
       write_cache "$verdict" || true

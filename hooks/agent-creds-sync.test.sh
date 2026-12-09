@@ -75,15 +75,28 @@ run_hook "$REPO3" >/dev/null
 # --- A failing ops-pull.sh must not stamp (retried next session). ---
 REPO4="$TMP/repo4"; new_repo "$REPO4"
 mkdir -p "$REPO4/bin"
-cat > "$REPO4/bin/ops-pull.sh" <<'EOF'
+FAIL_LOG="$TMP/fail.log"
+cat > "$REPO4/bin/ops-pull.sh" <<EOF
 #!/usr/bin/env bash
+echo ran >> "$FAIL_LOG"
+echo "boom: no network" >&2
 exit 1
 EOF
 chmod +x "$REPO4/bin/ops-pull.sh"
 rc="$(run_hook "$REPO4")"
 [ "$rc" = 0 ] || { echo "FAIL (failing ops-pull): exit $rc, must fail open"; fail=1; }
 git_dir4="$(git -C "$REPO4" rev-parse --path-format=absolute --git-common-dir)"
-[ -f "$git_dir4/ops-pull-stamp" ] && { echo "FAIL (failing ops-pull): stamp written despite failure"; fail=1; }
+[ -f "$git_dir4/ops-pull-stamp" ] && { echo "FAIL (failing ops-pull): success stamp written despite failure"; fail=1; }
+[ -f "$git_dir4/ops-pull-fail-stamp" ] || { echo "FAIL (failing ops-pull): no failure stamp"; fail=1; }
+# Inside the window: not rerun, no banner.
+out4="$(CLAUDE_PROJECT_DIR="$REPO4" "$HOOK" 2>/dev/null)"
+[ "$(wc -l < "$FAIL_LOG")" = 1 ] || { echo "FAIL (failing ops-pull): rerun inside the failure window"; fail=1; }
+[ -z "$out4" ] || { echo "FAIL (failing ops-pull): banner repeated inside the window"; fail=1; }
+# Window expired: reruns and emits one banner naming the error.
+touch -d '2 hours ago' "$git_dir4/ops-pull-fail-stamp" 2>/dev/null || touch -t 202001010000 "$git_dir4/ops-pull-fail-stamp"
+out4="$(CLAUDE_PROJECT_DIR="$REPO4" "$HOOK" 2>/dev/null)"
+[ "$(wc -l < "$FAIL_LOG")" = 2 ] || { echo "FAIL (failing ops-pull): no retry after the window"; fail=1; }
+case "$out4" in *additionalContext*boom*) ;; *) echo "FAIL (failing ops-pull): banner missing: $out4"; fail=1;; esac
 
 # --- Not a git repo -> no-op, exits 0. ---
 NONGIT="$TMP/nongit"; mkdir -p "$NONGIT"

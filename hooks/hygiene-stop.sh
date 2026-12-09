@@ -41,7 +41,8 @@ HOOK_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 CLI="$(dirname "$HOOK_DIR")/bin/branch-reap.sh"
 
 items=()
-dirty="$(git -C "$cwd" status --porcelain 2>/dev/null | wc -l)"
+# Bounded: a huge tree's untracked scan is the slow step; on timeout the count is skipped.
+dirty="$(timeout 5 git -C "$cwd" status --porcelain 2>/dev/null | wc -l)"
 [ "$dirty" -gt 0 ] && items+=("$dirty uncommitted change(s) in this checkout")
 branch="$(git -C "$cwd" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
 if [ -n "$branch" ]; then
@@ -56,14 +57,15 @@ fi
 gone_branches="$(git -C "$cwd" for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads 2>/dev/null | sed -n 's/ \[gone\]$//p')"
 if [ -n "$gone_branches" ]; then
   stale=0
+  wt_branches="$(git -C "$cwd" worktree list --porcelain 2>/dev/null)"
   while IFS= read -r b; do
     [ "$b" = "$branch" ] && continue
-    git -C "$cwd" worktree list --porcelain 2>/dev/null | grep -qx "branch refs/heads/$b" && stale=$((stale + 1))
+    grep -qx "branch refs/heads/$b" <<<"$wt_branches" && stale=$((stale + 1))
   done <<<"$gone_branches"
   [ "$stale" -gt 0 ] && items+=("$stale worktree(s) whose branch is gone from the remote (\`worktree-reap.sh\`)")
 fi
 if [ -x "$CLI" ]; then
-  line="$(timeout 10 "$CLI" --nudge --dir "$cwd" 2>/dev/null || true)"
+  line="$(timeout 5 "$CLI" --nudge --dir "$cwd" 2>/dev/null || true)"
   [ -n "$line" ] && items+=("$line")
 fi
 [ "${#items[@]}" -gt 0 ] || exit 0
