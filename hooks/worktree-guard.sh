@@ -896,6 +896,9 @@ while IFS=$'\t' read -r a b; do
   if [ -n "$b" ]; then
     case "$b" in
       /*) path="$b" ;;
+      # A target led by an unexpanded `$VAR` or `cmd` lands wherever the shell
+      # expands it, never under the cd base; joining them invents a main-tree path.
+      *'$'* | *'`'*) case "${b%%/*}" in *'$'* | *'`'*) continue ;; esac; path="$a/$b" ;;
       *)  path="$a/$b" ;;
     esac
   else

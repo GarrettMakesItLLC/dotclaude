@@ -32,7 +32,7 @@ git -C "$REPO" worktree add -q "$REPO/.worktrees/held" -b held
 printf 'dirty\n' >"$REPO/f"
 printf 'x\n' >"$REPO/untracked"
 
-# TWO: a two-tier repo (origin/dev exists) on a feature branch, for pr-base-guard.
+# TWO: a two-tier repo (origin/dev exists) on a feature branch, for verify-reminder.
 TWO="$TMP/two"
 git init -q -b main "$TWO"
 git -C "$TWO" commit -q --allow-empty -m init
@@ -116,20 +116,14 @@ check fires $H 'npm ci, empty token' "$PINNED" "$(b 'NODE_AUTH_TOKEN="" npm ci' 
 check fires $H 'npm install, wrong major' "$PINNED" "$(b 'npm install left-pad' "$PINNED")"
 check quiet $H 'unrelated'        "$PINNED" "$(b 'ls' "$PINNED")"
 
-# --- verify-reminder and pr-base-guard: gh pr create | pr_create -------------
-for H in verify-reminder pr-base-guard; do
-  check fires $H 'gh pr create (base main from feature)' "$TWO" "$(b 'gh pr create --base main --title x' "$TWO")"
-  check quiet $H 'gh pr list'       "$TWO" "$(b 'gh pr list --base main' "$TWO")"
-  check quiet $H 'unrelated'        "$TWO" "$(b 'ls' "$TWO")"
-done
+# --- verify-reminder: gh pr create | pr_create -------------------------------
+H=verify-reminder
+check fires $H 'gh pr create (base main from feature)' "$TWO" "$(b 'gh pr create --base main --title x' "$TWO")"
+check quiet $H 'gh pr list'       "$TWO" "$(b 'gh pr list --base main' "$TWO")"
+check quiet $H 'unrelated'        "$TWO" "$(b 'ls' "$TWO")"
 H=verify-reminder
 check fires $H 'chained'          "$TWO" "$(b 'git push origin HEAD && gh pr create --fill' "$TWO")"
 check fires $H 'mcp pr_create'    "$TWO" '{"tool_name":"mcp__github-rest__pr_create","tool_input":{}}'
-H=pr-base-guard
-check fires $H 'mcp pr_create'    "$TWO" '{"tool_name":"mcp__github-rest__pr_create","tool_input":{"title":"x","head":"feat/x","base":"main"}}'
-check fires $H 'quoted words'     "$TWO" "$(b 'gh "pr" create --base main' "$TWO")"
-check fires $H 'backslash words'  "$TWO" "$(b 'gh p\r create --base main' "$TWO")"
-check fires $H '--base=main'      "$TWO" "$(b 'gh pr create --base=main --fill' "$TWO")"
 
 # --- tool-gap-reporter: keyword rror (isError, is_error, error, Error:) ------
 H=tool-gap-reporter

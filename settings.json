@@ -7,19 +7,6 @@
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
   },
   "permissions": {
-    "allow": [
-      "Bash(git fetch *)",
-      "Bash(git worktree add *)",
-      "Bash(pnpm type-check)",
-      "Bash(pnpm lint)",
-      "mcp__plugin_railway_railway__get-logs",
-      "mcp__plugin_railway_railway__list-deployments",
-      "mcp__plugin_railway_railway__list-services",
-      "mcp__plugin_railway_railway__list-projects",
-      "mcp__plugin_supabase_supabase__list_projects",
-      "mcp__plugin_supabase_supabase__get_project",
-      "mcp__plugin_supabase_supabase__list_tables"
-    ],
     "deny": [
       "Bash(git push --force origin main)",
       "Bash(git push --force origin main *)",
@@ -71,19 +58,15 @@
           },
           {
             "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/dotclaude-freshness.sh",
+            "command": "\"$HOME\"/.claude/hooks/link-doctor.sh",
             "timeout": 20,
             "async": true
           },
           {
             "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/link-doctor.sh",
-            "timeout": 20
-          },
-          {
-            "type": "command",
             "command": "\"$HOME\"/.claude/hooks/agent-creds-sync.sh",
-            "timeout": 120
+            "timeout": 120,
+            "async": true
           },
           {
             "type": "command",
@@ -103,17 +86,13 @@
           {
             "type": "command",
             "command": "\"$HOME\"/.claude/hooks/hygiene-report.sh",
-            "timeout": 15
+            "timeout": 15,
+            "async": true
           },
           {
             "type": "command",
             "command": "\"$HOME\"/.claude/hooks/prisma-client-freshness.sh",
             "timeout": 20
-          },
-          {
-            "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/session-contention.sh",
-            "timeout": 10
           },
           {
             "type": "command",
@@ -166,11 +145,6 @@
           {
             "type": "command",
             "command": "\"$HOME\"/.claude/hooks/verify-reminder.sh",
-            "timeout": 15
-          },
-          {
-            "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/pr-base-guard.sh",
             "timeout": 15
           }
         ]

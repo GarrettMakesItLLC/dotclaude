@@ -60,6 +60,8 @@ check block general-purpose 0 'Updated the README with the new architecture sect
 
 # --- PASS: read-only agent types are exempt even when they claim work ---
 check pass Explore 0 'Implemented nothing; found the caller and updated my understanding.'
+check pass domain-auditor 0 'I implemented nothing and fixed nothing; the findings are in the report.'
+check pass docs 0 'Added no code; the signature is documented at the source.'
 check pass Plan 0 'Created the plan. Added five steps.'
 
 # --- PASS: the retry must never be blocked a second time (no loop) ---

@@ -39,7 +39,6 @@ jobs:
 
       - name: Lint shell scripts
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y shellcheck >/dev/null
           for f in $(git ls-files '*.sh'); do
             echo "→ $f"
             bash -n "$f"
@@ -53,19 +52,6 @@ jobs:
           shopt -s nullglob
           tests=(hooks/*.test.sh bin/*.test.sh)
           [ ${#tests[@]} -gt 0 ] || { echo "no self-tests found"; exit 1; }
-          for f in "${tests[@]}"; do
-            echo "→ $f"
-            bash "$f"
-          done
-
-      - name: Run bin/ tool self-tests
-        # bin/ holds fleet tooling that runs against real repos and the GitHub
-        # API. Globbed for the same reason as the hooks: a new tool's tests can
-        # never be forgotten. Not required-per-script — a script whose only
-        # useful test is a live API call is better left untested than faked.
-        run: |
-          shopt -s nullglob
-          tests=(bin/*.test.sh)
           for f in "${tests[@]}"; do
             echo "→ $f"
             bash "$f"

@@ -49,7 +49,7 @@ if d.get("stop_hook_active"):
 
 # Agents that cannot write code have no checks to run. Their reports are prose by
 # definition and must never be gated on command output.
-READ_ONLY = {"Explore", "Plan", "claude-code-guide", "statusline-setup"}
+READ_ONLY = {"Explore", "Plan", "claude-code-guide", "statusline-setup", "docs", "domain-auditor"}
 if d.get("agent_type", "") in READ_ONLY:
     sys.exit(0)
 

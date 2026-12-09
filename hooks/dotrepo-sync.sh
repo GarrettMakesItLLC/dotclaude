@@ -3,8 +3,8 @@
 # they are cleanly behind their remote; reports when they can't be (dirty
 # working tree, or local history has diverged). Never force-touches either.
 #
-# Runs before link-doctor.sh in settings.json so a freshly-pulled dotclaude is
-# what the symlink check verifies in the same session start.
+# SessionStart hooks run in parallel, so nothing here is ordered against
+# link-doctor.sh or any other hook.
 #
 # Fail-open by design: missing repo, no network, no upstream configured ->
 # silent, exit 0. A sync check must never be the reason a session can't start.
@@ -44,6 +44,15 @@ sync_repo() {
   local dir="$1" label="$2"
   if [ ! -d "$dir/.git" ]; then
     [ "$DOTSYNC_VERBOSE" = 1 ] && notes+=("$label: not found at $dir — skipped")
+    return 0
+  fi
+
+  # A checkout parked on a feature branch or a detached HEAD means every session on
+  # this machine runs whatever that checkout holds.
+  local branch
+  branch="$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+  if [ "$branch" != main ]; then
+    notes+=("$label: $dir is on ${branch:-a detached HEAD}, not main — every session runs whatever it holds. Fix: git -C $dir checkout main && git -C $dir pull --ff-only")
     return 0
   fi
 
