@@ -68,6 +68,14 @@ believed**:
   A confidently wrong answer here tells a session to trust a gate that is not running, which is worse
   than no answer at all.
 
+## Detecting it mid-session
+
+The SessionStart banner only covers a session that opened after the refusal. A session already running
+meets it as a PR whose checks never post, a run that fails within seconds with zero steps, or a
+`startup_failure`. Any of those is the trigger: run `bin/fleet-mode.sh report --dir <repo>` to confirm,
+then declare degraded mode and proceed. No one authorizes it — it is standing owner policy, and
+`authorized_by` in the declaration records that (`"standing-policy"` when an agent declares it).
+
 ## The declaration file
 
 `<repo>/.claude/fleet-mode.json`, committed:
