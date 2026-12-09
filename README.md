@@ -102,6 +102,16 @@ changes apply on the next session. Re-run `bootstrap.sh` only when a new skill o
 directory is added and needs a link. `/dotclaude-sync` does the pull plus
 `--check` in one step.
 
+Nothing needs to be remembered: the shell layer (`dotfiles/shell/sync.sh`) calls
+`bin/dot-sync-auto.sh`. Before `claude` launches it fast-forwards both dot repos
+(hourly throttle), so a session starts on current settings, hooks and skills. On
+interactive shell open it runs `dot-sync.sh --fix --build-mcp --kb` detached
+(six-hour throttle, one at a time, log in `~/.cache/dot-sync/`), which also sweeps
+the fleet and refreshes the vault. It is skipped inside Claude Code processes,
+never runs `npm ci`, and a failure leaves a one-line notice at the next prompt.
+`dot-sync-auto.sh status` shows it; `DOT_SYNC_AUTO_OFF=1` disables it. `dfAll`
+is the manual full run, including dependency installs.
+
 **Edit here, in the repo — never in `~/.claude/`.**
 
 ## Org-level repos

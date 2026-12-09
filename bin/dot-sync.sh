@@ -235,7 +235,8 @@ fi
 
 # --------------------------------------------------------------------------
 # 5. Obsidian vault refresh — only with --kb (docs/knowledge-base.md: a copy
-#    of several trees, seconds of cost, not something every sync should pay).
+#    of several trees, seconds of cost). bin/dot-sync-auto.sh passes it from the
+#    throttled background run; the SessionStart hook never does.
 # --------------------------------------------------------------------------
 say "5. Knowledge base (Obsidian vault)"
 
