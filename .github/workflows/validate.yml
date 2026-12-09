@@ -101,6 +101,9 @@ jobs:
           sys.exit(1 if fail else 0)
           PY
 
+      - name: Always-loaded config stays within budget and rules stay scoped
+        run: bash bin/check-always-loaded.sh
+
       - name: Every hook and tool is executable
         # The bit is a repo fact, so it belongs here rather than being
         # discovered by the SessionStart link-doctor on whichever machine pulls

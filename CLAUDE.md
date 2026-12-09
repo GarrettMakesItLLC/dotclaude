@@ -48,7 +48,7 @@ GitHub Issues are the tracker. The lifecycle is in the **`managing-work-with-iss
 
 **Model.** Set every `Agent`/`Workflow` `agent()` call's `model` by the subtask, not the session. `haiku` is the default for bounded work a check or reader verifies (searches, summaries, triage, mechanical edits a test catches, drafts you review); keep those briefs tight. `sonnet` for implementation that takes judgment; `opus` for cross-cutting, ambiguous or one-way-door work. An issue's Effort value on the shared project decides it when present. The session model is fixed for its lifetime; scaling up means dispatching that slice to a `model: opus` subagent.
 
-**Advisor.** The session runs Sonnet with Opus as advisor. Read-only Haiku agents `search`, `grep` and `docs` do the exploring so file dumps stay out of the main context. Consult the advisor at exactly three moments: before a plan locks, when the same error shows up a second time, and before calling a task done. If it is unavailable, ask a `model: opus` subagent instead.
+**Advisor.** The session runs Sonnet with Opus as advisor. Read-only Haiku agents (`docs`, plus the built-in `Explore`) do the exploring so file dumps stay out of the main context. Consult the advisor at exactly three moments: before a plan locks, when the same error shows up a second time, and before calling a task done. If it is unavailable, ask a `model: opus` subagent instead.
 
 **Every dispatched prompt** — `Agent`, `Workflow`'s `agent()`, or a fork:
 
@@ -82,7 +82,7 @@ A feature is one cohesive deliverable, not a v1 with pieces bolted on afterward.
 
 ## Batch PRs
 
-**A PR is a batch of related issues, not one issue.** Every PR pays for its whole CI suite at least twice (on the PR, then in the merge queue where there is one), so N one-issue PRs cost N times what one batched PR does. One PR per issue across a fleet once exhausted the org's Actions budget.
+**A PR is a batch of related issues, not one issue.** Every PR pays for its whole CI suite at least twice (on the PR, then in the merge queue where there is one), so N one-issue PRs cost N times what one batched PR does.
 
 - **Group by what gets reviewed together:** same subsystem, same epic, same audit realm, or the same files. Aim for 3–8 issues per PR; stop where the diff stops being reviewable as one change. An unrelated issue does not belong just to fill a batch.
 - **One issue alone is the exception:** a production fix that can't wait, a feature that is already a whole deliverable, or nothing related in the backlog.
@@ -98,7 +98,7 @@ A push and a PR are handoffs — never make them on unverified work. Run typeche
 - **Never pipe a verification command.** Run it bare and read its exit code (`cmd; rc=$?` or `set -o pipefail`); a pipe reports the last stage's status, not the check's.
 - **A synthesized completion is not proof.** A `Monitor` event, a `tasks/<id>.output` file or a background task's notification can report success for a check that failed or never finished. Redirect to a self-named log with `echo "EXIT=$?"` and read the log and the real artifact.
 - **Waiting for CI is a sleep, not a poll** — one block of the run's realistic duration, then check once.
-- **Arm auto-merge once the branch is final** — arming means "merge the instant checks pass", so any later push races a merge you already authorised. One chain: `mcp__github-rest__pr_auto_merge`; if the MCP is unavailable, the bare `enablePullRequestAutoMerge` mutation via `gh api graphql`; if arming is throttled, wait for green, then `pr_merge`. Never `gh pr merge --auto`. Then stop watching; the session-owning level comes back once on one generous wakeup (~25–30 min).
+- **Arm auto-merge once the branch is final** (arming means "merge the instant checks pass", so a later push races it) via the `finishing-work` chain, starting with `mcp__github-rest__pr_auto_merge`. Never `gh pr merge --auto`. Then stop watching; the session-owning level comes back once on one generous wakeup (~25–30 min).
 
 Arming read-back, merge-queue signals, destructive-git remedies and workspace cleanup are in **`finishing-work`** — run it at the finish line. Done isn't "PR opened": it's the checkout clean, on the default branch, pulled current, no stray worktrees or branches. Never delete a worktree or branch holding uncommitted or unpushed work without flagging it.
 
@@ -130,7 +130,7 @@ Don't hand-maintain a second copy of what code already defines — generate deri
 
 ## Stack & tools
 
-TypeScript strict, Next.js App Router / Vite, Prisma, Zod, Supabase Auth, Vercel/Railway, pnpm/npm workspaces, Vitest + Playwright, Tailwind. Conventions live in `~/.claude/rules/*.md`, path-scoped. A rule that repeats across 3+ repos gets hoisted into a rule file.
+TypeScript strict, Next.js App Router / Vite, Prisma, Zod, Supabase Auth, Vercel/Railway, npm workspaces, Vitest + Playwright, Tailwind. Conventions live in `~/.claude/rules/*.md`, path-scoped. A rule that repeats across 3+ repos gets hoisted into a rule file.
 
 Prefer configured MCPs over WebFetch/WebSearch/shell: Supabase (`list_tables` before schema changes, `get_logs` + `get_advisors` before debugging), Prisma, Playwright, Vercel, Railway, Sentry, `github-rest` (every GitHub write), Notion, Gmail/Calendar/Drive, PubMed, Spotify. Roster and per-machine auth: `~/dotclaude/integrations.md`. Never put service-role or secret keys in client-bundled code, and never commit a `.env` — only `.env.example` is tracked (`git-guard.sh`).
 

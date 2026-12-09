@@ -4,7 +4,6 @@ paths:
   - "**/*.tsx"
   - "**/*.jsx"
   - "**/*.css"
-  - "tailwind.config.*"
 ---
 
 # Frontend conventions
