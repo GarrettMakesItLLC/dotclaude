@@ -258,10 +258,24 @@
           }
         ]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/tool-gap-reporter.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "deniedMcpServers": [
-    { "serverName": "plugin:prisma:Prisma-Local" }
+    {
+      "serverName": "plugin:prisma:Prisma-Local"
+    }
   ],
   "enabledPlugins": {
     "vercel@claude-plugins-official": true,

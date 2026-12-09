@@ -39,7 +39,7 @@ run() {
     quiet)
       [ -z "$out" ] || { echo "FAIL: expected silence for $2, got: $out"; fail=1; } ;;
     fires)
-      grep -q '"hookEventName": "PostToolUse"' <<<"$out" \
+      grep -q '"hookEventName": "PostToolUse' <<<"$out" \
         || { echo "FAIL: expected a PostToolUse payload for $2, got: $out"; fail=1; }
       grep -q "$2" <<<"$out" \
         || { echo "FAIL: report should name the failing tool $2"; fail=1; }
@@ -86,6 +86,12 @@ run quiet PreToolUse mcp__github-rest__issue_open "$ERR"
 # --- a bare error string is still a failure (the second one fires)
 run quiet PostToolUse mcp__claude_ai_Notion__notion-fetch '"MCP error -32603: upstream"'
 run fires PostToolUse mcp__claude_ai_Notion__notion-fetch '"MCP error -32603: upstream"'
+
+# --- the real failure path: the harness sends PostToolUseFailure with an error string
+FAILED='"The tool call failed"'
+run quiet PostToolUseFailure mcp__github-rest__issue_claim "$FAILED"
+run fires PostToolUseFailure mcp__github-rest__issue_claim "$FAILED"
+run quiet PostToolUseFailure Bash "$FAILED"
 
 # --- malformed input and a missing state dir must never break a turn
 out="$(printf 'not json' | "$HOOK" 2>/dev/null)"; code=$?
