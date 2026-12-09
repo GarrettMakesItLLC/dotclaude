@@ -93,6 +93,11 @@ or `copy_file` call plus an entry in the generated index/map. To add one:
 
 ## Keeping it fresh
 
+The automatic path is `bin/dot-sync-auto.sh` (see README, "Updating"), which
+refreshes the vault in the background on shell open, at most every six hours,
+and `dfAll` refreshes it on demand. The two options below are for a faster
+cadence than that.
+
 Two options, same script either way:
 
 **Cron** (set-and-forget, zero session cost):
