@@ -15,7 +15,7 @@ make_pair() {
   base="$(mktemp -d)"
   origin="$base/origin.git"
   clone="$base/clone"
-  git init --quiet --bare "$origin"
+  git init --quiet --bare --initial-branch=main "$origin"
   git clone --quiet "$origin" "$clone"
   git -C "$clone" config user.email test@example.com
   git -C "$clone" config user.name test
