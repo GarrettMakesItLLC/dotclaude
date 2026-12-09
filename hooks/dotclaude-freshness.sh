@@ -43,13 +43,21 @@ CACHE_FILE="$CACHE_DIR/state"
 [ -d "$DOTCLAUDE_DIR/.git" ] || exit 0
 command -v git >/dev/null 2>&1 || exit 0
 
+# Plain stderr from a hook that exits 0 reaches nobody; the harness reads JSON on
+# stdout, so the warning travels as additionalContext (model) and systemMessage (user).
+warn() {
+  local esc
+  esc="$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$esc" "$esc"
+}
+
 fix="git -C $DOTCLAUDE_DIR checkout main && git -C $DOTCLAUDE_DIR pull --ff-only (or: /dotclaude-sync)"
 
 branch="$(git -C "$DOTCLAUDE_DIR" symbolic-ref --short -q HEAD 2>/dev/null || true)"
 
 if [ "$branch" != main ]; then
   where="${branch:-a detached HEAD}"
-  echo "⚠ dotclaude: $DOTCLAUDE_DIR is on $where, not main — every session on this machine runs whatever that checkout has. Fix: $fix" >&2
+  warn "⚠ dotclaude: $DOTCLAUDE_DIR is on $where, not main — every session on this machine runs whatever that checkout has. Fix: $fix"
   exit 0
 fi
 
@@ -79,7 +87,7 @@ fi
 case "$cached_behind" in '' | *[!0-9]*) cached_behind=0 ;; esac
 
 if [ "$cached_behind" -gt "$THRESHOLD" ]; then
-  echo "⚠ dotclaude: $DOTCLAUDE_DIR main is $cached_behind commit(s) behind origin/main. Fix: $fix" >&2
+  warn "⚠ dotclaude: $DOTCLAUDE_DIR main is $cached_behind commit(s) behind origin/main. Fix: $fix"
 fi
 
 exit 0

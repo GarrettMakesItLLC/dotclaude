@@ -60,6 +60,12 @@ run() {
     "$@" "$HOOK" 2>&1
 }
 
+echo "dotclaude-freshness: warning is JSON on stdout (the channel the harness reads)"
+cj="$(make_pair)"; advance_remote "$cj" 9
+jout="$(DOTCLAUDE_DIR="$cj" DOTCLAUDE_FRESHNESS_CACHE_DIR="$TMP/cache-json" DOTCLAUDE_FRESHNESS_BEHIND_THRESHOLD=5 "$HOOK" 2>/dev/null)"
+python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert "behind origin/main" in d["hookSpecificOutput"]["additionalContext"] and d["systemMessage"]' "$jout" \
+  || { echo "FAIL: warning must be JSON on stdout with additionalContext + systemMessage, got: $jout"; fail=1; }
+
 echo "dotclaude-freshness: on main, up to date — silent"
 c="$(make_pair)"
 out="$(run "$c")"; code=$?
