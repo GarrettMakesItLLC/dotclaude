@@ -31,7 +31,7 @@ CI splits into two tiers by trigger, so the PR gate stays fast and the slow suit
 - **Tier 1 — PR lane (`pull_request`).** Fast jobs only: path-filtered lint, typecheck, unit tests, PR-title lint — anything that reliably finishes in a few minutes.
 - **Tier 2 — merge-queue lane (`merge_group`).** Everything Tier 1 already proved, plus the suites too slow for a PR: e2e, a11y, any other integration-depth job.
 
-**One required check for both: `CI Success`.** GitHub's merge queue re-validates every check listed in a ruleset's `required_status_checks` against the merge group's synthetic commit — a check whose workflow has no `merge_group` trigger simply never posts there, and the queue entry hangs until `check_response_timeout_minutes` expires it. Rather than carrying a second required-check name (`Queue CI Success`) for the queue lane, every repo runs a **single** `ci-success` job, triggered by both `pull_request` and `merge_group` (`if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')`), that `needs:` the full job list (Tier 1 + `lint-pr-title` + Tier 2). Its "did anything skip that shouldn't have" verification step is event-aware:
+**One required check for both: `CI Success`.** GitHub's merge queue re-validates every check listed in a ruleset's `required_status_checks` against the merge group's synthetic commit — a check whose workflow has no `merge_group` trigger simply never posts there, and the queue entry hangs until `check_response_timeout_minutes` expires it. Every repo runs a **single** `ci-success` job, triggered by both `pull_request` and `merge_group` (`if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')`), that `needs:` the full job list (Tier 1 + `lint-pr-title` + Tier 2). Its "did anything skip that shouldn't have" verification step is event-aware:
 
 - On `pull_request`: Tier 1 jobs (and `lint-pr-title`) must not have skipped when they had real work; Tier 2 jobs are *expected* to be skipped (they only run on `merge_group`).
 - On `merge_group`: Tier 1 jobs (and `lint-pr-title`) are *expected* to be skipped (already validated before the PR could queue); Tier 2 jobs must not have skipped when they had real work. A repo that re-runs Tier 1 on the queue (see the exception under "Nothing runs twice") treats Tier 1 as must-not-skip here too.
@@ -44,7 +44,7 @@ A PR entering the queue already passed Tier 1 — that's what let it queue. The 
 
 **Nothing runs twice.** A suite lives in exactly one tier. A nightly/weekly/post-merge lane that duplicates what the queue now covers should be removed — the queue is faster feedback on the same signal. A lane checking something the queue genuinely can't (real-device smoke, dependency drift, staleness) stays as-is; this is a placement change, not "add more CI everywhere."
 
-**One sanctioned exception: re-running Tier 1 on `merge_group` as the semantic-conflict gate.** A batched queue entry is a tree no PR ever ran: two PRs green on their own can break each other (a renamed export and a new caller of the old name). A repo whose queue batches PRs and has been bitten by that may keep Tier 1 running on `merge_group`, with `ci-success` treating Tier 1 as must-not-skip on both events. It costs one extra Tier 1 run per queue entry — the largest line on MuscleBuddy's bill, and kept there deliberately (MuscleBuddy#5291) — so it is a decision the repo states in its `ci.yml`, not a default. Cut its cost with verdict reuse (below), never by dropping the re-run silently.
+**One sanctioned exception: re-running Tier 1 on `merge_group` as the semantic-conflict gate.** A batched queue entry is a tree no PR ever ran: two PRs green on their own can break each other (a renamed export and a new caller of the old name). A repo whose queue batches PRs and has been bitten by that may keep Tier 1 running on `merge_group`, with `ci-success` treating Tier 1 as must-not-skip on both events. It costs one extra Tier 1 run per queue entry — so it is a decision the repo states in its `ci.yml`, not a default. Cut its cost with verdict reuse (below), never by dropping the re-run silently.
 
 ## Reuse a verdict on unchanged inputs
 
@@ -62,9 +62,7 @@ Don't wire `merge_group` into `ci-success` until at least one real Tier 2 job ex
 
 ## PR-title lint folds into ci.yml
 
-`Semantic PR Title` used to be a separately-required ruleset check, produced by a standalone `pr-title-lint.yml` workflow. Being a *separate required check*, it has the exact same merge-queue re-validation problem `CI Success` solves — and `needs:` can't reach across workflow files to fold it into another workflow's aggregate. So the fix is to stop it being separate.
-
-Every repo gets (or keeps, moved) a `lint-pr-title` job **inside `ci.yml`**, gated `if: github.event_name == 'pull_request'` — a PR's title cannot change once queued, so there's nothing to re-check on `merge_group`; the job is expected to skip there, same as any other Tier 1 job. It becomes one of `ci-success`'s `needs:`. Any standalone `pr-title-lint.yml` workflow file is deleted. `Semantic PR Title` is dropped as an independently required ruleset check — `CI Success` is the only required status check left, everywhere.
+`lint-pr-title` (`amannn/action-semantic-pull-request`) is a job **inside `ci.yml`**, gated `if: github.event_name == 'pull_request'` (a title cannot change once queued, so it is expected to skip on `merge_group`), and one of `ci-success`'s `needs:`. It is never a separate workflow or a separately required check: a separate required check has the merge-queue re-validation problem `CI Success` exists to avoid, and `needs:` cannot cross workflow files. Squash-merge repos lint the PR title (GitHub uses it verbatim as the squash commit subject), with breaking changes marked `!`; repos that don't squash keep commit-level commitlint.
 
 ## Concurrency
 
@@ -114,4 +112,3 @@ Branch protection is org-level, applied automatically to every repo — see `int
 
 - `timeout-minutes` on long jobs (e2e, a11y).
 - A bundled Node service gets a **boot smoke test**: run the built bundle in CI and assert it dies at the env-guard, proving every module initialized. A green build does not prove the bundle boots.
-- PR-title lint for squash-merge repos: see `rules/monorepo-hosting.md`.

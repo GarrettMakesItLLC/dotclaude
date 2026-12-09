@@ -34,7 +34,7 @@
 # worse than one that occasionally misses.
 set -uo pipefail
 
-command -v python3 >/dev/null 2>&1 || { echo "⚠️  dotclaude pooler-readonly-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." >&2; exit 0; }
+command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude pooler-readonly-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude pooler-readonly-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
 
 input="$(cat)"
 # Prefilter (#576): exit before any python start when the raw payload cannot

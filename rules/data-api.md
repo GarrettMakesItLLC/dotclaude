@@ -6,18 +6,13 @@ paths:
   - "**/route.tsx"
   - "**/actions/**"
   - "**/server/**"
-  - "**/*.test.ts"
-  - "**/*.spec.ts"
-  - "**/tests/**"
-  - "**/e2e/**"
 ---
 
 # Data & API-boundary conventions
 
 - **Prisma** for all database access — no raw SQL.
 - **Zod at every API boundary.** Never trust raw `req.body` or untyped query params.
-- **Supabase Auth**: two clients, never crossed — `supabaseServer()` (RSC / actions / handlers) vs `supabaseBrowser()` (`'use client'` only). Service-role key is server-only.
-- **Integration tests hit a real database** — never mock Prisma.
+- **Supabase Auth**: two clients, never crossed — `supabaseServer()` (RSC / actions / handlers) vs `supabaseBrowser()` (`'use client'` only).
 - **JSON responses are compressed.** Verify `content-encoding` on the deployed endpoint; a platform that compresses static assets automatically often does not compress an API route's response, and a separately-hosted backend never does by default.
 - **Select the fields the surface uses**, not the whole row so the client can pick three.
 

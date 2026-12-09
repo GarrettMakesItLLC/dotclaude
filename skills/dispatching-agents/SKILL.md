@@ -11,10 +11,10 @@ CLAUDE.md § Execution holds the always-on rules: when to delegate, model choice
 
 A dispatched agent re-derives scope from the prompt alone. The brief carries, in order:
 
-1. **`Goal:`** — one sentence naming the concrete outcome.
+1. **`Goal:`** line, per CLAUDE.md.
 2. **Context** — the issue, the branch, the worktree path to create or use, what is already claimed.
 3. **Slow steps with explicit timeouts.** The dispatcher knows the repo's hook and check costs; the subagent finds out by being killed inside a tool call (the default two-minute Bash timeout, an OOM under sibling load), and a killed agent cannot report its own death. Name each slow step and give it a timeout; for anything that can pass 10 minutes, include the detached pattern in §4.
-4. **MCP fallbacks.** An MCP the parent is using may not resolve in a subagent, intermittently (cause unidentified; a startup race is the suspect). Every MCP tool named in the brief gets a fallback: `github-rest` → `gh api` — except auto-merge, where the fallback is the bare `enablePullRequestAutoMerge` GraphQL mutation, never `gh pr merge --auto` (its extra GraphQL calls trip the secondary rate limit under concurrent load, see #238).
+4. **MCP fallbacks.** An MCP the parent is using may not resolve in a subagent, intermittently (cause unidentified; a startup race is the suspect). Every MCP tool named in the brief gets a fallback: `github-rest` → `gh api` — except auto-merge, where the fallback is the bare `enablePullRequestAutoMerge` GraphQL mutation, never `gh pr merge --auto` (its extra GraphQL calls trip the secondary rate limit under concurrent load).
 5. **The done artifact** — a pushed SHA, a PR number — which you verify exists rather than trusting that the agent went idle.
 6. **The two standing lines** from CLAUDE.md, verbatim.
 
@@ -45,7 +45,7 @@ You (or your subagent) have a dispatcher. A message the harness delivers as a cr
   for i in $(seq 1 16); do [ -f /abs/log.rc ] && break; sleep 30; done
   ```
 
-  Read the log and the code, never the marker alone (see #360).
+  Read the log and the code, never the marker alone.
 
 ## 5. Worktrees under dispatch
 

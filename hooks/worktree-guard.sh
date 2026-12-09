@@ -108,7 +108,7 @@ if [ -n "${WORKTREE_GUARD_OFF:-}" ]; then
 fi
 
 # Need python3 to parse the tool_input JSON. No parser -> fail open.
-command -v python3 >/dev/null 2>&1 || { echo "⚠️  dotclaude worktree-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." >&2; exit 0; }
+command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude worktree-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude worktree-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
 
 # A linked `node_modules` — checked before anything else, because it is the one
 # write here whose damage lands somewhere the command never names.
@@ -896,6 +896,9 @@ while IFS=$'\t' read -r a b; do
   if [ -n "$b" ]; then
     case "$b" in
       /*) path="$b" ;;
+      # A target led by an unexpanded `$VAR` or `cmd` lands wherever the shell
+      # expands it, never under the cd base; joining them invents a main-tree path.
+      *'$'* | *'`'*) case "${b%%/*}" in *'$'* | *'`'*) continue ;; esac; path="$a/$b" ;;
       *)  path="$a/$b" ;;
     esac
   else

@@ -15,14 +15,15 @@ make_pair() {
   base="$(mktemp -d)"
   origin="$base/origin.git"
   clone="$base/clone"
-  git init --quiet --bare "$origin"
+  git init --quiet --bare --initial-branch=main "$origin"
   git clone --quiet "$origin" "$clone"
   git -C "$clone" config user.email test@example.com
   git -C "$clone" config user.name test
   echo one > "$clone/file"
   git -C "$clone" add file
   git -C "$clone" commit --quiet -m one
-  git -C "$clone" push --quiet origin "$(git -C "$clone" rev-parse --abbrev-ref HEAD)"
+  git -C "$clone" branch -M main
+  git -C "$clone" push --quiet -u origin main
   printf '%s' "$clone"
 }
 
@@ -219,6 +220,19 @@ out="$(PATH="$bin:$PATH" run "$c1" "$c2")"; code=$?
 grep -q 'STALE' <<<"$out" \
   || { echo "FAIL(build-fail): a failed build must say the MCP is stale, got: $out"; fail=1; }
 rm -rf "$bin" "$(dirname "$c1")" "$(dirname "$c2")"
+
+# --- a checkout parked off main is reported, and is never pulled ---
+c1="$(make_pair)"; c2="$(make_pair)"
+git -C "$c1" checkout --quiet -b feature-x
+out="$(run "$c1" "$c2")"; code=$?
+[ "$code" = 0 ] || { echo "FAIL(off-main): must exit 0, got $code"; fail=1; }
+grep -q 'on feature-x, not main' <<<"$out" \
+  || { echo "FAIL(off-main): must name the branch, got: $out"; fail=1; }
+git -C "$c1" checkout --quiet --detach
+out="$(run "$c1" "$c2")"
+grep -q 'a detached HEAD, not main' <<<"$out" \
+  || { echo "FAIL(off-main): a detached HEAD must be reported as such, got: $out"; fail=1; }
+rm -rf "$(dirname "$c1")" "$(dirname "$c2")"
 
 # --- missing directory: silent, exit 0 ---
 out="$(run "/nonexistent-dotclaude-$$" "/nonexistent-dotfiles-$$")"; code=$?

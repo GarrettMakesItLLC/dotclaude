@@ -273,6 +273,12 @@ check 0 Bash command "cd $CONV && cd .worktrees/wt && echo hi > notes.md"
   check 2 Bash command "cd \$SOME_VAR && echo hi > $CONV/src/absolute.md"
 ) || fail=1
 
+# A redirect led by an unexpanded variable after a resolvable cd into the main tree
+# lands where the variable points, not under the cd base.
+check 0 Bash command "cd $CONV/src && echo hi > \$TMPDIR/p.out"
+check 0 Bash command "cd $CONV/src && echo hi > \"\$TMPDIR/p.out\""
+check 2 Bash command "cd $CONV/src && echo hi > notes.md"
+
 # --- MuscleBuddy#3962: a write-target whose LEADING segment is an unexpanded
 # shell expansion decides nothing about which tree it lands in, so climbing it
 # for a real ancestor bottoms out at the hook's own cwd. Run from a convention

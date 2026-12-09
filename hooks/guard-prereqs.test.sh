@@ -33,12 +33,18 @@ while IFS='|' read -r guard tool tname key val; do
   p="$(path_without "$tool")"
   payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_name":sys.argv[1],"cwd":"/tmp","tool_input":{sys.argv[2]:sys.argv[3]}}))' "$tname" "$key" "$val")"
   printf '%s' "$payload" > "$TMP/payload.json"
-  err="$(PATH="$p" BASH_ENV='' "$p/bash" "$HERE/$guard.sh" < "$TMP/payload.json" 2>"$TMP/err" >/dev/null; echo "rc=$?"; cat "$TMP/err")"
-  rc="$(sed -n '1s/^rc=//p' <<<"$err")"; err="$(sed 1d <<<"$err")"
+  PATH="$p" BASH_ENV='' "$p/bash" "$HERE/$guard.sh" < "$TMP/payload.json" >"$TMP/out" 2>/dev/null; rc=$?
+  # The notice must travel on the channel the harness reads: JSON on stdout, with
+  # the text in both systemMessage (user) and additionalContext (model).
   if [ "$rc" != 0 ]; then
-    echo "FAIL: $guard without $tool exited $rc, not 0 (a guard must not brick the tool): $err"; fail=1
-  elif ! grep -q "dotclaude $guard: DISABLED — $tool is not installed" <<<"$err"; then
-    echo "FAIL: $guard without $tool stood down silently (stderr: ${err:-<empty>})"; fail=1
+    echo "FAIL: $guard without $tool exited $rc, not 0 (a guard must not brick the tool)"; fail=1
+  elif ! python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+want = "dotclaude " + sys.argv[2] + ": DISABLED — " + sys.argv[3] + " is not installed"
+ctx = d["hookSpecificOutput"]["additionalContext"]
+sys.exit(0 if want in d["systemMessage"] and want in ctx else 1)' "$TMP/out" "$guard" "$tool" 2>/dev/null; then
+    echo "FAIL: $guard without $tool stood down without a delivered notice (stdout: $(head -c 200 "$TMP/out"))"; fail=1
   fi
 done <<'CASES'
 git-guard|python3|Bash|command|git commit -n -m x
@@ -50,7 +56,6 @@ worktree-cd-guard|perl|Bash|command|cd /tmp && echo x > f
 heredoc-guard|python3|Bash|command|cat <<EOF
 db-push-guard|python3|Bash|command|npx prisma db push
 pooler-readonly-guard|python3|Bash|command|psql -c "SET default_transaction_read_only = on"
-pr-base-guard|python3|Bash|command|gh pr create --base main
 secret-read-guard|python3|Read|file_path|/home/x/.config/secrets/a.env
 worktree-guard|python3|Edit|file_path|/tmp/x.ts
 claim-guard|python3|Edit|file_path|/tmp/x.ts

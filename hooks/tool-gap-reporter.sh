@@ -29,7 +29,7 @@ input="$(cat)"
 # hold what this hook acts on. A superset test, never a verdict: a payload with a
 # \u escape bypasses it, and DOTCLAUDE_NO_PREFILTER=1 turns it off (hooks/prefilter.test.sh).
 if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
-  case "$input" in *rror*|*'\u'*) ;; *) exit 0 ;; esac
+  case "$input" in *rror*|*PostToolUseFailure*|*'\u'*) ;; *) exit 0 ;; esac
 fi
 
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -46,7 +46,8 @@ try:
 except Exception:
     sys.exit(0)
 
-if d.get("hook_event_name") != "PostToolUse":
+event = d.get("hook_event_name")
+if event not in ("PostToolUse", "PostToolUseFailure"):
     sys.exit(0)
 
 tool = d.get("tool_name") or ""
@@ -80,7 +81,9 @@ def looks_failed(payload) -> bool:
     return False
 
 
-if not looks_failed(response):
+# PostToolUseFailure is the harness saying the call failed; PostToolUse needs the
+# response inspected, since an MCP error can arrive as a normal result.
+if event != "PostToolUseFailure" and not looks_failed(response):
     sys.exit(0)
 
 session = re.sub(r"[^A-Za-z0-9._-]", "_", str(d.get("session_id") or "nosession"))
@@ -127,7 +130,7 @@ msg = (
 
 print(json.dumps({
     "hookSpecificOutput": {
-        "hookEventName": "PostToolUse",
+        "hookEventName": event,
         "additionalContext": msg,
     }
 }))

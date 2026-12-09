@@ -24,7 +24,7 @@ esac
 [ -x "$hooks_dir/$guard.sh" ] || { echo "⛔ dotclaude mcp-tool-adapter: no guard named '$guard' in $hooks_dir" >&2; exit 2; }
 
 input="$(cat)"
-command -v python3 >/dev/null 2>&1 || { echo "⚠️  dotclaude mcp-tool-adapter: DISABLED — python3 is not installed, so $guard checked nothing (bin/doctor.sh lists the prerequisites)." >&2; exit 0; }
+command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude mcp-tool-adapter: DISABLED — python3 is not installed, so $guard checked nothing (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude mcp-tool-adapter: DISABLED — python3 is not installed, so $guard checked nothing (bin/doctor.sh lists the prerequisites)."; exit 0; }
 
 native="$(printf '%s' "$input" | python3 -c '
 import json, os, re, sys
