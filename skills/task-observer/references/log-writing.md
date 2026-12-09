@@ -163,8 +163,7 @@ session is incomplete.
 **Confidentiality at logging time:** for `type: open-source` observations,
 the Issue/Improvement fields may reference specifics for context, but the
 Principle must be fully generalised — no client names, domains, or details
-traceable to a real project. Full confidentiality layers for skill
-authoring: `references/skill-authoring.md`.
+traceable to a real project. 
 
 ## Referencing Observations
 

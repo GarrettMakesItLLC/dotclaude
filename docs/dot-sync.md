@@ -103,6 +103,5 @@ bash bootstrap.sh --check         # confirms the MCP-dist check stays green
 ```
 
 See `docs/superpowers/specs/2026-08-04-dotrepo-sync-design.md` for the
-original hook design and `docs/superpowers/plans/2026-08-04-dotrepo-sync.md`
-for its implementation plan — both predate `bin/dot-sync.sh` and the MCP
-rebuild step, which extended rather than replaced them.
+original hook design, which predates `bin/dot-sync.sh` and the MCP rebuild
+step; they extended it rather than replacing it.

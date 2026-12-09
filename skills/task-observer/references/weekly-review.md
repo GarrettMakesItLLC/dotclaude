@@ -129,8 +129,7 @@ comply with each active cross-cutting principle.
 produce an updated SKILL.md: integrate insights into the sections where
 they belong (never append an observations list at the bottom); preserve
 structure, voice, and attribution; place new rules where they logically
-live. Follow the editing rules in `references/skill-authoring.md` (live
-file as base, staging, diff-before-overwrite).
+live. Edit the live file as the base and diff before overwriting (`superpowers:writing-skills`).
 
 **Step 6 — mark ACTIONED.** Update each applied observation's status:
 `ACTIONED (YYYY-MM-DD) — Applied to [skill-name] (weekly review)`. The

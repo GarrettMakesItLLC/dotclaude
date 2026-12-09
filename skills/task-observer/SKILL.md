@@ -40,7 +40,7 @@ These loads are mandatory, not suggestions. Never improvise an episode from this
 | ANY append to or mutation of the log (format, numbering, safety, archival) | `references/log-writing.md` |
 | Deciding whether something is worth logging (new / improve / simplify signals, do-not-log) | `references/signals.md` |
 | A review triggers or the user asks for one | `references/weekly-review.md` |
-| Creating or editing any skill; taxonomy, licensing, confidentiality | `references/skill-authoring.md` |
+| Creating or editing any skill | `superpowers:writing-skills` |
 | Setup questions, compaction, or no filesystem | `references/environments.md` |
 
 If a referenced file is missing the install is incomplete: proceed with this file, and tell the user which files are missing. If you notice an episode was handled without its reference loaded, log an observation.
@@ -76,4 +76,4 @@ At end of session, give a grouped summary: improvements grouped by skill, new-sk
 
 ## Acting on observations
 
-Act only (1) in the comprehensive review, (2) on an explicit user request naming the action, or (3) when a skill is producing wrong output in the current session. Otherwise log, don't act. Small additive low-risk changes may be applied directly; substantial changes and all new-skill creation need `references/skill-authoring.md` first. A principle that applies to skills generally goes to the cross-cutting principles file (same reference).
+Act only (1) in the comprehensive review, (2) on an explicit user request naming the action, or (3) when a skill is producing wrong output in the current session. Otherwise log, don't act. Small additive low-risk changes may be applied directly; substantial changes and all new-skill creation need `superpowers:writing-skills` first. A principle that applies to skills generally goes to the cross-cutting principles file (same reference).
