@@ -178,6 +178,14 @@ check 0 Bash command 'echo $HOME'
 check 0 Bash command 'NODE_AUTH_TOKEN="$(gh auth token)" npm ci'
 check 0 Bash command 'gh auth status'
 check 0 Bash command 'env | grep -c TOKEN'
+check 0 Bash command 'env | cut -d= -f1'
+check 0 Bash command "env | cut -d '=' -f1 | sort"
+check 0 Bash command "env | grep -o '^X[A-Z_]*='"
+check 0 Bash command "env | sed 's/=.*//'"
+check 2 Bash command "env | grep -o '^X.*'"
+check 2 Bash command "env | grep -o 'TOKEN=.*'"
+check 2 Bash command 'env | cut -d= -f2'
+check 2 Bash command 'env | cut -d= -f1,2'
 check 0 Bash command 'env FOO=1 npm test'
 # The Supabase Management API returns the JWT secret and auth secrets (#479).
 check 2 Bash command 'curl -s https://api.supabase.com/v1/projects/$ref/postgrest -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | cut -c1-200'

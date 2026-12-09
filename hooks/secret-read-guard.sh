@@ -533,6 +533,22 @@ def stdout_to_file(stage):
     return False
 
 
+def names_only_cut(args):
+    """`cut -d= -f1`: the first `=`-delimited field of an env line is the name."""
+    joined = " ".join(args)
+    return bool(re.search(r"-d\s*['\"]?=['\"]?", joined) and re.search(r"-f\s*1(?!\d|-|,)", joined))
+
+
+def names_only_grep(args):
+    """`grep -o '^[A-Z_]*='`: a pattern that ends at the `=` and has no wildcard
+    that could run into the value prints names only."""
+    if not any(a.startswith("-") and not a.startswith("--") and "o" in a for a in args):
+        return False
+    pats = [a for a in args if not a.startswith("-")]
+    return bool(pats) and all(p.endswith("=") and ".*" not in p and ".+" not in p and "\\S" not in p
+                              and "[^=]" not in p for p in pats)
+
+
 def safe_sink(stage):
     try:
         toks = shlex.split(stage)
@@ -544,6 +560,12 @@ def safe_sink(stage):
     w, args = toks[0].split("/")[-1], toks[1:]
     if w in ("wc", "sha256sum", "sha1sum", "md5sum", "shasum", "true", "false"):
         return True
+    if w in ("grep", "egrep", "fgrep", "rg") and names_only_grep(args):
+        return True
+    if w == "cut" and names_only_cut(args):
+        return True
+    if w in ("sed", "gsed") and any(re.fullmatch(r"s/=\.\*//g?|s/=\.\*\$//g?", a) for a in args):
+        return True  # strips everything from the first `=`: names only
     if w in ("grep", "egrep", "fgrep", "rg"):
         return grep_is_allowed([a for a in args if a.startswith("-")]) and not any(
             a.startswith("-o") or a == "--only-matching" for a in args)

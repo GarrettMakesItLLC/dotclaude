@@ -56,17 +56,26 @@ fi
 [ -n "$build_script" ] && [ -x "$build_script" ] && ( cd "$main_tree" && timeout 30 bash "$build_script" ) >/dev/null 2>&1 || true
 
 # 2. Refresh cloud-synced ops secrets only when stale or never pulled (network).
+#    A failed pull leaves a separate stamp so it is not retried for FAIL_TTL_SECS
+#    and says so once via additionalContext.
+FAIL_TTL_SECS=3600
+age() { local m; m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0); echo $(( $(date +%s) - m )); }
 if [ -n "$pull_script" ] && [ -x "$pull_script" ]; then
   stamp="$common_dir/ops-pull-stamp"
+  fail_stamp="$common_dir/ops-pull-fail-stamp"
   stale=1
-  if [ -f "$stamp" ]; then
-    now=$(date +%s)
-    mtime=$(stat -c %Y "$stamp" 2>/dev/null || stat -f %m "$stamp" 2>/dev/null || echo 0)
-    [ $((now - mtime)) -lt "$MAX_AGE_SECS" ] && stale=0
-  fi
+  [ -f "$stamp" ] && [ "$(age "$stamp")" -lt "$MAX_AGE_SECS" ] && stale=0
+  [ -f "$fail_stamp" ] && [ "$(age "$fail_stamp")" -lt "$FAIL_TTL_SECS" ] && stale=0
   if [ "$stale" = 1 ]; then
-    if ( cd "$main_tree" && timeout 60 bash "$pull_script" ) >/dev/null 2>&1; then
+    out="$(cd "$main_tree" && timeout 60 bash "$pull_script" 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ]; then
       touch "$stamp" 2>/dev/null || true
+      rm -f "$fail_stamp" 2>/dev/null || true
+    else
+      touch "$fail_stamp" 2>/dev/null || true
+      tail="$(printf '%s' "$out" | tail -n 1 | cut -c1-200)"
+      msg="agent-creds-sync: ops-pull failed (exit $rc), not retrying for 1h; last good creds kept. ${tail}"
+      python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"systemMessage":m,"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":m}}))' "$msg" 2>/dev/null || true
     fi
   fi
 fi

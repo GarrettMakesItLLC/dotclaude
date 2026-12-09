@@ -313,6 +313,13 @@ run_report refused >/dev/null
 out="$(FLEET_MODE_RUNS_JSON="$TMP/does-not-exist.json" "$CLI" report --dir "$REPO")"
 want "warm cache" "CI IS REFUSING JOBS" "$out"
 
+# --- 10b. A cache past the soft TTL but under the stale cap is served, not re-probed ---
+fresh; marker -
+run_report refused >/dev/null
+touch -d '6 hours ago' "$FLEET_MODE_CACHE_DIR/GarrettMakesItLLC_fixture.json"
+out="$(FLEET_MODE_NO_REFRESH=1 FLEET_MODE_RUNS_JSON="$TMP/does-not-exist.json" "$CLI" report --dir "$REPO")"
+want "6h-old cache served" "CI IS REFUSING JOBS" "$out"
+
 # --- 11. A corrupt cache must not crash or lie ------------------------------
 printf 'not json' > "$FLEET_MODE_CACHE_DIR/GarrettMakesItLLC_fixture.json"
 rc=0; out="$(FLEET_MODE_RUNS_JSON="$TMP/healthy.json" "$CLI" report --dir "$REPO" 2>/dev/null)" || rc=$?

@@ -16,7 +16,7 @@
 # banner on every session is a banner that gets ignored, and then disabled.
 #
 # Cost: a cache read (one small file, one python3 start — tens of milliseconds).
-# The bounded `gh api` probe behind it runs at most once per repo per hard TTL,
+# The bounded `gh api` probe behind it runs at most once per repo per STALE_MAX (a day),
 # and a soft-stale cache is served immediately while a detached refresh updates
 # it for the next session. Nothing here ever waits on the network in the steady
 # state.
