@@ -90,6 +90,72 @@ command_str="$(printf '%s' "$command_str" | perl -0777 -pe '
 ' 2>/dev/null)" || exit 0
 [ -n "$command_str" ] || exit 0
 
+# What the shell would RUN, for judging which npm commands are present: the
+# arguments of a command that only handles text (`sed`, `grep`, `echo`, a commit
+# message) are dropped, except those holding a command substitution. Nothing is
+# dropped when the line feeds a shell, `eval` or `xargs`, or cannot be parsed.
+judged="$(printf '%s' "$command_str" | python3 -c '
+import re, shlex, sys
+cmd = sys.stdin.read()
+try:
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()<>")
+    lex.whitespace_split = True
+    lex.commenters = ""
+    toks = list(lex)
+except ValueError:
+    sys.stdout.write(cmd)
+    sys.exit()
+SEP = set(";&|()")
+KEYWORDS = ("if", "then", "do", "else", "elif", "while", "until", "!", "{", "time")
+segments, seps, cur = [], [], []
+for t in toks:
+    if t and set(t) <= SEP:
+        segments.append(cur)
+        seps.append(t)
+        cur = []
+    else:
+        cur.append(t)
+segments.append(cur)
+
+def head(seg):
+    i = 0
+    while i < len(seg) and (re.match(r"[A-Za-z_]\w*=", seg[i]) or seg[i] in KEYWORDS):
+        i += 1
+    return i, (seg[i].rsplit("/", 1)[-1] if i < len(seg) else "")
+
+def text_only(seg):
+    i, word = head(seg)
+    if word in ("sed", "grep", "egrep", "fgrep", "rg", "echo", "printf", "gh"):
+        return i
+    if word == "git":
+        j = i + 1
+        while j < len(seg) and seg[j].startswith("-"):
+            j += 2 if seg[j] in ("-C", "-c") else 1
+        if j < len(seg) and seg[j] in ("commit", "log", "grep", "tag"):
+            return j
+    return None
+
+def feeds_shell(seg):
+    word = head(seg)[1]
+    if word in ("eval", "xargs", "source", "."):
+        return any("npm" in t for t in seg) or word in ("eval", "xargs")
+    return word in ("sh", "bash", "zsh", "dash") and "-c" not in seg
+
+if any(feeds_shell(s) for s in segments):
+    sys.stdout.write(cmd)
+    sys.exit()
+out = []
+for n, seg in enumerate(segments):
+    at = text_only(seg)
+    if at is not None:
+        seg = seg[:at + 1] + [t for t in seg[at + 1:] if "$(" in t or "`" in t]
+    out.extend(seg)
+    if n < len(seps):
+        out.append(seps[n])
+sys.stdout.write(" ".join(out))
+' 2>/dev/null)" || judged="$command_str"
+[ -n "$judged" ] || judged="$command_str"
+
 # npm subcommands that re-resolve the tree and write package-lock.json back out,
 # including npm's own aliases and typo-aliases. `ci`, `run`, `test`, `ls`, `exec`
 # and a bare `npm audit` are absent on purpose — none of them touch the lockfile.
@@ -117,16 +183,16 @@ npm_flags='([^[:space:];&|]+[[:space:]]+)*'
 
 writes_lockfile=0
 # `npm audit` alone only reports; it is `npm audit fix` that rewrites.
-if printf '%s' "$command_str" \
+if printf '%s' "$judged" \
      | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}($mutating)${trail}" \
-   || printf '%s' "$command_str" \
+   || printf '%s' "$judged" \
      | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}audit[[:space:]]+fix${trail}"; then
   writes_lockfile=1
 fi
 
 # Everything that FETCHES packages, which is the lockfile writers plus `npm ci`.
 fetches=$writes_lockfile
-if printf '%s' "$command_str" | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}ci${trail}"; then
+if printf '%s' "$judged" | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}ci${trail}"; then
   fetches=1
 fi
 
@@ -443,7 +509,7 @@ fi
 # npm corepack defaults to (verified: npm 12.0.1), with no error and no warning
 # (MuscleBuddy#5551). It has to be refused BEFORE the "already pinned" allowance below,
 # which used to let it straight through on the strength of the string alone.
-if printf '%s' "$command_str" | grep -qE "${lead}npx[[:space:]]+(--[^[:space:]]+[[:space:]]+)*npm@"; then
+if printf '%s' "$judged" | grep -qE "${lead}npx[[:space:]]+(--[^[:space:]]+[[:space:]]+)*npm@"; then
   cat >&2 <<EOF
 ⛔ dotclaude npm-install-guard: \`npx npm@${pinned}\` looks like the pinned regeneration path and is not.
 
@@ -461,7 +527,7 @@ EOF
 fi
 
 # Already pinned on the command line? Nothing to do.
-case "$command_str" in
+case "$judged" in
   *"npm@${pinned}"*) exit 0 ;;
 esac
 

@@ -119,14 +119,18 @@ export SETUP_WORKTREE_STALE=0 SETUP_WORKTREE_COPIED_STAMP="" SETUP_WORKTREE_EXEM
 # Keyed on the target, so different worktrees still bootstrap in parallel.
 if ((check_only == 0)) && command -v flock >/dev/null 2>&1; then
   exec 9>"${TMPDIR:-/tmp}/setup-worktree.$(printf '%s' "$target" | cksum | cut -d' ' -f1).lock"
-  flock -w 300 9 || warn "another bootstrap of $target is still running; proceeding"
+  # Never proceed beside it: each run may clear node_modules and reinstall.
+  flock -w "${SETUP_WORKTREE_WAIT_SECS:-1800}" 9 || {
+    warn "another bootstrap of $target is still running; nothing done. Re-run once it finishes."
+    exit 75
+  }
 fi
 
 run_steps() { # label, manifest key
   local label="$1" key="$2" step
   while IFS= read -r step; do
     [ -n "$step" ] || continue
-    if ! (cd "$target" && sh -c "$step"); then
+    if ! (cd "$target" && sh -c "$step" 9>&-); then
       warn "$label step failed: $step — fix it, then re-run: ~/.claude/bin/setup-worktree.sh $target"
       exit 1
     fi

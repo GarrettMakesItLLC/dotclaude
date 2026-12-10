@@ -406,4 +406,13 @@ out="$(inrepo rb env CHECK_TIMEOUT=1 "$LOCK" touch "$TMP/bb-during-install" 2>&1
 wait "$wp"
 [ "$rc" = 75 ] && [ ! -e "$TMP/bb-during-install" ] && ok "repo AA's install excludes repo BB's reader" || bad "rc=$rc $out"
 
+echo "with-check-lock: a writer that gives up names the holder, not itself or an absent record"
+newlock
+"$LOCK" sleep 4 >/dev/null 2>&1 & hp=$!
+wait_stamp "$CHECK_LOCK_DIR/check.1.info" "$hp"
+out="$(CHECK_TIMEOUT=1 CHECK_REPORT_SECS=1 "$LOCK" --writer true 2>&1)"; rc=$?
+[ "$rc" = 75 ] && grep -q 'held by sleep 4 (pid' <<<"$out" && ! grep -Eq 'unnamed holder|No such file' <<<"$out" \
+  && ok "names the slot holder" || bad "rc=$rc $out"
+wait "$hp"
+
 exit "$fail"

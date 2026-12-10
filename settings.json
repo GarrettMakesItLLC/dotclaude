@@ -235,6 +235,16 @@
     ],
     "PostToolUseFailure": [
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/worktree-bootstrap.sh",
+            "timeout": 20
+          }
+        ]
+      },
+      {
         "matcher": "mcp__.*",
         "hooks": [
           {

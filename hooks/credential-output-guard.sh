@@ -71,7 +71,11 @@
 #
 # Any 10+ character base64-alphabet run in the output that is a substring of a
 # live credential's value or of one of its lines (a PEM body fragment a
-# name-extractor emitted) is redacted too.
+# name-extractor emitted) is redacted too, except a JOSE header: it is identical
+# across every token signed with the same algorithm and holds no key material.
+#
+# Two non-live shapes are source, not secrets: an `EVENT_…`/`…_EVENT` constant
+# holding a camelCase event name, and a Sentry DSN for org 0, project 0.
 #
 # Fail-open: anything it cannot parse passes through unchanged.
 set -uo pipefail
@@ -80,7 +84,7 @@ command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpeci
 
 input="$(cat)"
 INPUT_JSON="$input" python3 - <<'PY' 2>/dev/null
-import glob, json, os, re, sys
+import base64, glob, json, os, re, sys
 
 try:
     obj = json.loads(os.environ.get("INPUT_JSON", ""))
@@ -284,6 +288,8 @@ def url_credential(v):
     if not m:
         return False
     user, pw, host, rest = m.groups()
+    if host.lower().startswith("o0.ingest.") and rest.rstrip("/") == "/0":
+        return False  # a Sentry DSN for org 0, project 0 reaches nothing
     if pw is not None and pw != "":
         return not (placeholder(pw) or fixture_host(host) or re.fullmatch(r"[a-z]{1,12}", pw))
     if user and len(user) >= 16 and not placeholder(user):
@@ -314,6 +320,8 @@ def real_value(v, name="", quoted=None, code=False):
         return True
     if name and DESCRIPTOR_NAME.search(name):
         return False
+    if re.search(r"^EVENT_[A-Z0-9_]+$|^[A-Z0-9_]+_EVENT$", name) and CAMEL_NAME.fullmatch(v):
+        return False  # `EVENT_TOKEN_ERROR = "registrationError"`
     if name and URL_NAME.search(name) and not STRONG_NAME.search(name):
         return url_credential(v)
     if truncated_pem(v):
@@ -345,13 +353,21 @@ LIVE_LINES = {ln for v in LIVE for ln in v.splitlines() if len(ln) >= 10}
 FRAGMENT = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{10,}={0,2}")
 
 
+def jose_header(s):
+    try:
+        header = json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)))
+    except Exception:
+        return False
+    return isinstance(header, dict) and "alg" in header
+
+
 def fragments(text, found):
     if not LIVE_LINES:
         return text
 
     def frag(m):
         s = m.group(0).rstrip("=")
-        if s.islower() or s.isdigit():  # a word or a number, not key material
+        if s.islower() or s.isdigit() or jose_header(s):  # not key material
             return m.group(0)
         if any(s in ln for ln in LIVE_LINES):
             found.append("a fragment of a stored secret")

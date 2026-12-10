@@ -160,6 +160,18 @@ check 2 "$PINNED" "npm update"
 check 2 "$PINNED" "npm --prefix . install"
 check 2 "$PINNED" "npm audit fix"
 check 2 "$PINNED" "npx npm@10.8.2 install"
+# Text that only mentions npm runs nothing (#644); the same words in command
+# position, through a wrapper, a substitution or a shell, are still judged.
+check 0 "$PINNED" "sed -i 's/npx npm@10.8.2 install/corepack npm@10.8.2 install/' ci.yml"
+check 0 "$PINNED" 'grep -rn "npx npm@10.8.2 install" .github'
+check 0 "$PINNED" 'git -C . commit -m "ci: drop npx npm@10.8.2 install"'
+check 0 "$PINNED" 'echo "npm install" >> notes.txt'
+check 2 "$PINNED" "grep -q x f && npx npm@10.8.2 install"
+check 2 "$PINNED" "sh -c 'npx npm@10.8.2 install'"
+check 2 "$PINNED" "timeout 600 npx --yes npm@10.8.2 install"
+check 2 "$PINNED" 'echo "$(npx npm@10.8.2 install)"'
+check 2 "$PINNED" 'echo "npm install" | bash'
+check 2 "$PINNED" "grep npm@10.8.2 package.json && npm install"
 check 0 "$PINNED" "corepack npm@10.8.2 install"
 check 0 "$PINNED" "npm audit"
 check 0 "$PINNED" "pnpm install"
