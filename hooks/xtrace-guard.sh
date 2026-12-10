@@ -66,6 +66,7 @@ class Parser:
         events, words, stdin, subs, heredocs = [], [], [], [], []
         word = None
         redirect = None  # what the next word is the operand of
+        depth = 0  # subshells open inside this script
 
         def end_word():
             nonlocal word, redirect
@@ -95,9 +96,15 @@ class Parser:
             c = s[self.i]
             if closer == "`" and c == "`":
                 break
-            if closer == ")" and c == ")":
+            if closer == ")" and c == ")" and not depth:
                 break
-            if c == "\\":
+            if s.startswith("$'", self.i):
+                m = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S).match(s, self.i)
+                if not m:
+                    raise ValueError("unterminated quote")
+                add(m.group(1))
+                self.i = m.end()
+            elif c == "\\":
                 if s[self.i + 1 : self.i + 2] != "\n":
                     add(s[self.i + 1 : self.i + 2])
                 self.i += 2
@@ -159,10 +166,12 @@ class Parser:
                 end_cmd()
                 redirect = None  # `<(…)` is a process substitution, not a target
                 events.append(("open",))
+                depth += 1
                 self.i += 1
             elif c == ")":
                 end_cmd()
                 events.append(("close",))
+                depth -= 1
                 self.i += 1
             else:
                 add(c)

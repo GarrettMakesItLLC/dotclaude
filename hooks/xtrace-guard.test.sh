@@ -85,6 +85,9 @@ block "env -S 'bash -x' script.sh"
 block 'echo $(bash -x script.sh)'
 block 'echo "$(bash -x script.sh 2>&1)"'
 block 'out=`bash -x script.sh`'
+block 'echo "$( (cd /tmp); bash -x script.sh )"'
+block 'echo "$((1+2))"; bash -x script.sh'
+block "echo \$'it\\'s'; bash -x script.sh"
 block 'diff <(bash -x a.sh) b'
 block $'bash <<\'EOF\'\nbash -x script.sh\nEOF'
 block 'bash <<< "bash -x script.sh"'
