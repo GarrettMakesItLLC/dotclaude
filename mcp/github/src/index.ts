@@ -7,12 +7,15 @@ import { registerRepoTools } from "./tools/repo.js";
 import { registerLabelTools } from "./tools/labels.js";
 import { registerClaimTools } from "./tools/claims.js";
 import { registerCodeScanningTools } from "./tools/code-scanning.js";
+import { rejectUnknownParams } from "./strict.js";
 
 async function main(): Promise<void> {
-  const server = new McpServer({
-    name: "github-rest-mcp",
-    version: "0.1.0",
-  });
+  const server = rejectUnknownParams(
+    new McpServer({
+      name: "github-rest-mcp",
+      version: "0.1.0",
+    }),
+  );
 
   registerPrTools(server);
   registerIssueTools(server);

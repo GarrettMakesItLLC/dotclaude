@@ -298,17 +298,9 @@ if command -v gh >/dev/null 2>&1 && ! gh auth status >/dev/null 2>&1; then
 fi
 
 # The credential roster this repo documents (integrations.md's "Per-machine
-# secrets" table) — currently just the upload-post API key, checked via the
-# file it's supposed to live in rather than an env var, since that file is
-# gitignored and per-machine by design.
-settings_local="$HOME/.claude/settings.local.json"
-if [ -f "$settings_local" ]; then
-  if command -v python3 >/dev/null 2>&1 && \
-     ! python3 -c "import json,sys; sys.exit(0 if json.load(open('$settings_local')).get('env',{}).get('UPLOAD_POST_API_KEY') else 1)" 2>/dev/null; then
-    missing+=("UPLOAD_POST_API_KEY in $settings_local (see integrations.md#per-machine-secrets)")
-  fi
-else
-  missing+=("$settings_local (per-machine secrets — see integrations.md#per-machine-secrets)")
+# secrets" table). The helper's output is the key itself.
+if [ -x "$DOTCLAUDE_DIR/bin/upload-post-headers.sh" ] && ! "$DOTCLAUDE_DIR/bin/upload-post-headers.sh" >/dev/null 2>&1; then
+  missing+=("UPLOAD_POST_API_KEY (see integrations.md#per-machine-secrets)")
 fi
 
 # npm's install-scripts policy: a blocked postinstall strands @railway/cli

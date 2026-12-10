@@ -102,9 +102,9 @@ session at SessionStart — silent when CI is healthy, loud when it is not. The 
 different kinds of source, and keeping them apart is the whole design:
 
 - **Is CI answering?** Observable, and it changes without anyone editing anything, so it is **probed**
-  live. A billing refusal has a specific signature: a run that concludes `failure` seconds after
-  starting, jobs that executed zero steps, across more than one workflow. Nothing a repo does to
-  itself looks like that.
+  live. A billing refusal names itself: a zero-step job of a recent failed run, annotated with a
+  payments or spending-limit failure. Failing that, the shape: runs that conclude `failure` seconds
+  after starting, across more than one workflow.
 - **Has degraded mode been authorized?** Not observable at all, so it is **declared** — committed, in
   `<repo>/.claude/fleet-mode.json`.
 

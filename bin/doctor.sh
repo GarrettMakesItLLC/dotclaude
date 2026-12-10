@@ -347,17 +347,17 @@ else
   warn 'no flock — with-check-lock.sh runs every check UNBOUNDED' 'install util-linux; concurrent checks OOM-kill each other'
 fi
 
-# The upload-post MCP's header is `ApiKey ${UPLOAD_POST_API_KEY}`, expanded from
-# Claude's own environment at startup. Only `~/.claude/settings.local.json`
-# `env` reaches every session: a scheduled or non-interactive one starts without
-# the profile that sources the secrets file, so the header goes out empty and
-# every call answers "Invalid API key" (#529). Name only, never the value.
-if claude_mcp_has_upload_post="$(python3 -c "import json,os; print('upload-post' in json.load(open(os.path.expanduser('~/.claude.json'))).get('mcpServers',{}))" 2>/dev/null)" \
-   && [ "$claude_mcp_has_upload_post" = True ]; then
-  if python3 -c "import json,os,sys; sys.exit(0 if json.load(open(os.path.expanduser('~/.claude/settings.local.json'))).get('env',{}).get('UPLOAD_POST_API_KEY') else 1)" 2>/dev/null; then
-    ok 'UPLOAD_POST_API_KEY is in ~/.claude/settings.local.json env (every session gets it)'
+# The upload-post MCP gets its header from bin/upload-post-headers.sh at connect
+# time. A registration with a static `${UPLOAD_POST_API_KEY}` header sends an
+# empty key from a headless session. The helper's output is the secret.
+upload_post_reg="$(python3 -c 'import json,os; s=json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers",{}).get("upload-post"); print("" if s is None else "helper" if "headersHelper" in s else "static")' 2>/dev/null)"
+if [ "$upload_post_reg" = static ]; then
+  warn 'the upload-post MCP is registered with a static header, which a headless session sends empty' 're-run bootstrap.sh to register it with bin/upload-post-headers.sh'
+elif [ "$upload_post_reg" = helper ]; then
+  if "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/upload-post-headers.sh" >/dev/null 2>&1; then
+    ok 'upload-post MCP: its headers helper finds a key'
   else
-    warn 'the upload-post MCP is registered but UPLOAD_POST_API_KEY is not in ~/.claude/settings.local.json env — a non-interactive session sends an empty key' 'add it there (integrations.md, "API-key HTTP MCPs"); a shell profile export does not reach scheduled sessions'
+    warn 'the upload-post MCP is registered but no UPLOAD_POST_API_KEY can be found' 'put it in ~/.config/secrets/upload-post.env (integrations.md, "API-key HTTP MCPs")'
   fi
 fi
 

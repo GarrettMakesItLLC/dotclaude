@@ -364,6 +364,39 @@ rm -f "$REPO/.claude/fleet-mode.json"
 rc=0; "$CLI" --help >/dev/null 2>&1 || rc=$?
 [ "$rc" = 0 ] || { echo "FAIL (--help first): exit $rc"; fail=1; }
 
+# --- 16. A billing stop that starts mid-window: most runs executed, the newest
+# were refused, and only the annotation says so (#646, #655).
+python3 - "$TMP" <<'PY'
+import json, os, sys, time
+from datetime import datetime, timezone
+tmp = sys.argv[1]
+def iso(o):
+    return datetime.fromtimestamp(time.time() + o, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def run(i, conclusion, dur, age, event):
+    return {"id": i, "name": "w%d" % i, "status": "completed", "conclusion": conclusion, "event": event,
+            "run_started_at": iso(-age), "created_at": iso(-age), "updated_at": iso(-age + dur)}
+runs = [run(1, "failure", 3, 60, "schedule"), run(2, "failure", 130, 120, "pull_request"),
+        run(3, "success", 130, 130, "pull_request")]
+runs += [run(10 + i, "success", 200, 900 + i * 60, "push") for i in range(10)]
+json.dump({"workflow_runs": runs}, open(os.path.join(tmp, "onset.json"), "w"))
+for kind, message in (("billing", "The job was not started because recent account payments have failed or your spending limit needs to be increased."),
+                      ("defect", "Process completed with exit code 1.")):
+    d = os.path.join(tmp, "api-" + kind)
+    os.makedirs(d)
+    json.dump({"jobs": [{"id": 71, "name": "Build", "conclusion": "success", "steps": [{}]},
+                        {"id": 72, "name": "CI Success", "conclusion": "failure", "steps": []}]},
+              open(os.path.join(d, "actions_runs_2_jobs.json"), "w"))
+    json.dump({"jobs": []}, open(os.path.join(d, "actions_runs_1_jobs.json"), "w"))
+    json.dump([{"message": message}], open(os.path.join(d, "check-runs_72_annotations.json"), "w"))
+PY
+fresh; marker -
+out="$(FLEET_MODE_API_DIR="$TMP/api-billing" run_probe onset)"
+want "onset billing" "CI IS REFUSING JOBS" "$out"
+want "onset billing" "for billing" "$out"
+want "onset billing" "declare it on the coordination issue" "$out"
+out="$(FLEET_MODE_API_DIR="$TMP/api-defect" run_probe onset --json)"
+want "a zero-step failure that is not billing" '"ci": "healthy"' "$out"
+
 if [ "$fail" = 0 ]; then
   echo "fleet-mode: all cases passed"
 fi

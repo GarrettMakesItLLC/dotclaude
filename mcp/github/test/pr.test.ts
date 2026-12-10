@@ -459,11 +459,19 @@ describe("pr_auto_merge", () => {
     enqueue?: "ok" | "error";
     onEnqueue?: () => void;
     onMutation?: (vars: Record<string, unknown>, query: string) => void;
+    /** The base branch's merge-queue method; absent: no queue. */
+    queueMethod?: string;
   }) => {
     let enqueued = false;
     return async (url: string, init: { method?: string; body?: string }) => {
       if ((init.method === undefined || init.method === "GET") && url.endsWith("/pulls/42")) {
-        return makeResponse({ status: 200, body: { node_id: "PR_kwabc123" } });
+        return makeResponse({ status: 200, body: { node_id: "PR_kwabc123", base: { ref: "dev" } } });
+      }
+      if (url.endsWith("/rules/branches/dev")) {
+        const rules = opts.queueMethod
+          ? [{ type: "merge_queue", parameters: { merge_method: opts.queueMethod } }]
+          : [];
+        return makeResponse({ status: 200, body: rules });
       }
       if (init.method === "POST" && url.endsWith("/graphql")) {
         const parsed = JSON.parse(init.body ?? "{}") as {
@@ -534,6 +542,25 @@ describe("pr_auto_merge", () => {
       mergeMethod: "SQUASH",
     });
     expect(body).not.toHaveProperty("_warnings");
+  });
+
+  it.each([
+    ["SQUASH", "has a merge queue, which merges by SQUASH"],
+    [undefined, "has no merge queue, so the PR will merge by MERGE"],
+  ])("explains a recorded method that differs from the requested one (queue: %s)", async (queueMethod, says) => {
+    fetchMock.mockImplementation(
+      respond({
+        autoMerge: { enabledAt: "2026-12-07T12:00:00Z", mergeMethod: "MERGE" },
+        mergeStateStatus: "BLOCKED",
+        queueMethod,
+      }),
+    );
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "squash" });
+
+    const body = JSON.parse(res.content[0].text);
+    expect(body.armed).toBe(true);
+    expect(body._warnings).toEqual([expect.stringContaining(says)]);
   });
 
   it("counts a merge-queue entry as armed, though autoMergeRequest stays null", async () => {

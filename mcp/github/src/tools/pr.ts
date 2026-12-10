@@ -353,7 +353,7 @@ export function registerPrTools(server: McpServer): void {
     async ({ repo, number, method }) => {
       try {
         const { owner, name } = await resolveRepo(repo);
-        const pr = await ghRequest<{ node_id: string }>(
+        const pr = await ghRequest<{ node_id: string; base: { ref: string } }>(
           `/repos/${owner}/${name}/pulls/${number}`,
         );
 
@@ -475,6 +475,30 @@ export function registerPrTools(server: McpServer): void {
               "rather than erroring. Call again once checks finish; do NOT treat this as armed " +
               "and stop watching.";
           result._warnings = [why];
+        }
+
+        // The read-back can name another method than the one asked for. Whether
+        // that matters depends on the base branch: a merge queue merges by its
+        // own rule, and without one the recorded method is what happens (#643).
+        const recorded = autoMerge?.mergeMethod;
+        if (recorded && recorded !== method.toUpperCase()) {
+          const base = pr.base.ref;
+          let note: string;
+          try {
+            const rules = await ghRequest<{ type: string; parameters?: { merge_method?: string } }[]>(
+              `/repos/${owner}/${name}/rules/branches/${base}`,
+            );
+            const queue = rules.find((r) => r.type === "merge_queue");
+            note = queue
+              ? `\`${base}\` has a merge queue, which merges by ${queue.parameters?.merge_method ?? "its own method"} whatever the request records.`
+              : `\`${base}\` has no merge queue, so the PR will merge by ${recorded}.`;
+          } catch (err) {
+            note = `The rules of \`${base}\` could not be read: ${err instanceof Error ? err.message : String(err)}`;
+          }
+          result._warnings = [
+            ...((result._warnings as string[] | undefined) ?? []),
+            `Asked for ${method.toUpperCase()}, the auto-merge request records ${recorded}. ${note}`,
+          ];
         }
         return jsonText(result);
       } catch (err) {

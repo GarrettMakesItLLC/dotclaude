@@ -25,8 +25,14 @@ pulls reads the same one. What it must never be is the *only* source, which is t
 
 ## The probe, and why its signature is specific
 
-A billing stop does not look like a test failure. It is recorded in one of two shapes, and the probe
-reads both:
+**The annotation decides first.** A job of a recent failed run that executed zero steps and is
+annotated "recent account payments have failed or your spending limit needs to be increased" is a
+refusal, however many other runs executed: a stop can begin mid-window, or reach only the late jobs of
+one run. The probe reads at most three failed runs among the newest eight, none that five successes
+have followed.
+
+Where no annotation is readable, the shape of the runs stands in. A billing stop does not look like a
+test failure. It is recorded in one of two shapes, and the probe reads both:
 
 - **`failure`**: GitHub accepts the run, never hands it to a runner, and marks it failed within a
   couple of seconds of starting, with jobs that executed **zero steps**.
@@ -34,7 +40,7 @@ reads both:
   `path: BuildFailed`, an empty `name`, start == end). It has no duration to test, and it is never a
   test failure, so every one counts as a refusal.
 
-The probe reads one page of `repos/<slug>/actions/runs` and calls it a refusal only when three signals
+From one page of `repos/<slug>/actions/runs`, the shape is a refusal only when three signals
 hold together, because each alone has an innocent explanation:
 
 1. **several** instant failures or startup failures — one fast flaky job does not repeat like that;

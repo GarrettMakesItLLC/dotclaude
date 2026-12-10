@@ -350,12 +350,17 @@ per-machine.
 |--------|----------|-------------|
 | **upload-post** | Publish/schedule/analyze social posts (TikTok, IG, YouTube, LinkedIn, X, …) | `mcp__upload-post__*` |
 
-Re-register by hand if needed:
+Claude Code asks `bin/upload-post-headers.sh` for the `Authorization` header at
+connect time. It reads `UPLOAD_POST_API_KEY` from the environment, then
+`~/.config/secrets/*.env`, then `~/.musclebuddy/ops.env`, so a headless session
+authenticates without a shell profile.
+
+Re-register by hand if needed (`bootstrap.sh` does this):
 
 ```bash
-claude mcp add --scope user --transport http upload-post \
-  https://mcp.upload-post.com/mcp \
-  --header 'Authorization: ApiKey ${UPLOAD_POST_API_KEY}'
+claude mcp remove --scope user upload-post
+claude mcp add-json --scope user upload-post \
+  "{\"type\":\"http\",\"url\":\"https://mcp.upload-post.com/mcp\",\"headersHelper\":\"$HOME/dotclaude/bin/upload-post-headers.sh\"}"
 ```
 
 `list_scheduled` takes no profile, date or field filter and does not paginate:
@@ -368,11 +373,8 @@ that system's queue rather than Upload-Post's.
 
 ## Per-machine secrets
 
-Set in `~/.claude/settings.local.json` (gitignored) under `env`. Never in the
-symlinked `settings.json`. A shell-profile export is not enough: an MCP header
-like upload-post's is expanded from Claude's own environment at startup, and a
-scheduled or non-interactive session starts without the profile (#529).
-`bin/doctor.sh` warns when the upload-post key is missing there.
+Kept out of this repo, in `~/.config/secrets/*.env`. Never in the symlinked
+`settings.json`.
 
 | Env var | Used by | Where to get it |
 |---------|---------|-----------------|
