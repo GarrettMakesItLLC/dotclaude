@@ -9,6 +9,7 @@
 # skipped it would turn a firing case quiet and fail here.
 #   bash hooks/prefilter.test.sh
 set -uo pipefail
+unset BASH_ENV # it would override the variables set below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP="$(mktemp -d)"

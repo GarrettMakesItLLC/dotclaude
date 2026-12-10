@@ -8,6 +8,7 @@
 # below is synthetic (it need not even exist on disk; the guard matches on
 # the path string, not file contents).
 set -uo pipefail
+unset BASH_ENV # it would override the variables set below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="$HERE/secret-read-guard.sh"

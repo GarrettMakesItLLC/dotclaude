@@ -4,6 +4,7 @@
 # (2 = blocked, 0 = allowed). Run locally or in CI:
 #   bash hooks/worktree-guard.test.sh
 set -uo pipefail
+unset BASH_ENV # it would override the variables set below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="$HERE/worktree-guard.sh"
