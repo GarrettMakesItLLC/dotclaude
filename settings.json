@@ -136,6 +136,11 @@
             "type": "command",
             "command": "\"$HOME\"/.claude/hooks/pooler-readonly-guard.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.claude/hooks/xtrace-guard.sh",
+            "timeout": 10
           }
         ]
       },

@@ -45,7 +45,7 @@ python3 - "$HERE/../settings.json" <<'PY' || fail=1
 import json, re, sys
 cfg = json.load(open(sys.argv[1]))
 SHELL_GUARDS = {"git-guard", "worktree-cd-guard", "npm-install-guard", "heredoc-guard", "db-push-guard", "pooler-readonly-guard",
-                "secret-read-guard", "worktree-guard"}
+                "secret-read-guard", "worktree-guard", "xtrace-guard"}
 READ_GUARDS = {"secret-read-guard"}
 WRITE_GUARDS = {"worktree-guard", "claim-guard", "migration-guard"}
 # The table. Add a tool here when one appears that can run a shell, read file
