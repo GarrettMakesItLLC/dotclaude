@@ -310,6 +310,21 @@ export E2E_LIVE_TOKEN="$LIVE_NUM"
 must_redact "a live value with a numeronym" "const SCREEN_TOKEN = '$LIVE_NUM';" "$LIVE_NUM" "the value of SCREEN_TOKEN"
 unset E2E_LIVE_TOKEN
 
+# #662: a model rename map in source. The key only contains the word.
+NAMES="const renames = { MemberCredential: 'PersonQualification' };"
+must_pass "PascalCase model rename map (#662)" "$NAMES"
+must_pass "PascalCase model rename map, quoted JSON (#662)" '{"CredentialType": "LicenseKind"}'
+# ...but a generated value under the same key, a bare `Credential` key, a key
+# that names another secret, and a live value still redact.
+SECRETISH="Qz$(rep k 5)7Vw$(rep m 5)"
+must_redact "generated value under a Credential-named key" "{ MemberCredential: '$SECRETISH' }" "$SECRETISH" "the value of MemberCredential"
+must_redact "bare Credential key" "{ Credential: 'HorseBatteryStaple' }" "HorseBatteryStaple" "the value of Credential"
+must_redact "Credential key naming a password" "{ CredentialPassword: 'HorseBatteryStaple' }" "HorseBatteryStaple" "the value of CredentialPassword"
+must_redact "env-style credential name" "SERVICE_CREDENTIAL=HorseBatteryStaple" "HorseBatteryStaple" "the value of SERVICE_CREDENTIAL"
+export LIVE_MODEL_SECRET="PersonQualification"
+must_redact "a live value in a model map" "$NAMES" "PersonQualification" "a fragment of a stored secret"
+unset LIVE_MODEL_SECRET
+
 # Fail open on garbage and on other tools.
 printf 'not json' | "$GUARD" >/dev/null 2>&1 || fail "garbage input did not fail open"
 out="$(printf '%s' '{"tool_name":"Read","tool_response":"x"}' | "$GUARD")"

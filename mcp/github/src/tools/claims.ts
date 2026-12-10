@@ -225,14 +225,54 @@ async function landedViaWave(
   return false;
 }
 
+/**
+ * Integration-branch check: a wave merges the lock branch itself into
+ * `integration/*` and squash-merges THAT through one PR, so the lock's commits
+ * are in no PR of their own and the trunk holds them under another SHA. The
+ * merged PR's head still contains them: the lock head being an ancestor of it
+ * proves the work went through that merge.
+ *
+ * Only PRs merged into the default branch count, and only the most recently
+ * updated ones are compared — one request each. Unreadable is "not proven".
+ */
+const MERGED_HEADS_CAP = 30;
+
+async function containedInMergedPr(
+  owner: string,
+  name: string,
+  base: string,
+  target: string,
+): Promise<boolean> {
+  try {
+    const closed = await ghRequest<{ merged_at?: string | null; head?: { sha?: string } }[]>(
+      `/repos/${owner}/${name}/pulls`,
+      { query: { state: "closed", base, sort: "updated", direction: "desc", per_page: 100 } },
+    );
+    const heads = closed
+      .flatMap((p) => (p.merged_at && p.head?.sha ? [p.head.sha] : []))
+      .slice(0, MERGED_HEADS_CAP);
+    for (const sha of heads) {
+      const cmp = await ghRequest<CompareResponse>(
+        `/repos/${owner}/${name}/compare/${sha}...${target}`,
+      ).catch(() => undefined);
+      // The lock branch behind (or equal to) the merged head: an ancestor of it.
+      if (cmp && (cmp.status === "behind" || cmp.status === "identical")) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
   server.registerTool(
     "claim_release",
     {
       description:
         "Release an issue's claim by deleting its lock branch on the remote — for work abandoned " +
         "without a PR. Refuses when the branch carries commits that landed nowhere (not merged " +
-        "into the default branch and not in a merged PR) unless `force` is set, so a live claim on " +
-        "another machine cannot be dropped by accident. Also returns an OPEN issue to " +
+        "into the default branch, not in a merged PR and not carried there by a wave's " +
+        "integration PR) unless `force` is set, so a live claim on another machine cannot be " +
+        "dropped by accident. Also returns an OPEN issue to " +
         "`status:ready` — a closed one has its status cleared instead, because done is the absence " +
         "of a status — and unassigns the authenticated user (best-effort, reported via `_warnings`). " +
         "The lock is found by reading the `issue-<N>-*` refs that exist, not by re-deriving a slug " +
@@ -356,11 +396,15 @@ async function landedViaWave(
                   pulls.filter((p) => !p.merged_at && p.state === "closed"),
                 )
               : false;
-          const contentLanded =
+          const integrated =
             !merged && !relanded && !waveLanded
+              ? await containedInMergedPr(owner, name, base, target)
+              : false;
+          const contentLanded =
+            !merged && !relanded && !waveLanded && !integrated
               ? await contentAlreadyLanded(owner, name, base, target)
               : false;
-          if (!merged && !relanded && !waveLanded && !contentLanded) {
+          if (!merged && !relanded && !waveLanded && !integrated && !contentLanded) {
             return structuredError({
               released: false,
               reason: "unmerged-commits",
