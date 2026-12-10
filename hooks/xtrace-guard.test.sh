@@ -26,7 +26,7 @@ check() {
 }
 block() { check 2 "$1"; }
 allow() { check 0 "$1"; }
-block_startup() { check 2 "$1" 'env -u BASH_ENV bash --noprofile --norc -lx'; }
+block_startup() { check 2 "$1" 'without -l/-i'; }
 
 # --- shell flags ------------------------------------------------------------
 block 'bash -x script.sh'
@@ -147,11 +147,13 @@ block_startup 'env -u BASH_ENV timeout 5 bash -lx script.sh'
 # a startup file may set BASH_ENV again for the shells inside
 block 'env -u BASH_ENV bash -lc "bash -x script.sh"'
 
-allow 'env -u BASH_ENV bash --noprofile --norc -lx script.sh'
-allow 'env -u BASH_ENV bash --noprofile --norc -ix script.sh'
-allow 'env -u BASH_ENV bash --noprofile --norc --login -o xtrace script.sh'
-allow 'env -u BASH_ENV bash --noprofile --norc -lc "bash -x script.sh"'
-block 'bash --noprofile --norc -lx script.sh'
+block_startup 'env -u BASH_ENV bash --noprofile --norc -lx script.sh'
+block_startup 'env -u BASH_ENV bash --noprofile --norc -lv script.sh'
+block_startup 'env -u BASH_ENV bash --noprofile --norc -ix script.sh'
+block_startup 'env -u BASH_ENV bash --noprofile --norc --login -o xtrace script.sh'
+block_startup 'bash --noprofile --norc -lx script.sh'
+block 'env -u BASH_ENV bash --noprofile --norc -lc "bash -x script.sh"'
+allow 'env -u BASH_ENV bash --noprofile --norc -x script.sh'
 allow 'bash -l script.sh'
 allow 'bash -lc "make test"'
 allow 'bash -ic "echo hi"'

@@ -13,8 +13,8 @@
 # fed to a shell.
 #
 # A login or interactive shell (-l, --login, -i, `exec -l`) reads profile and rc
-# files, which tracing echoes the same way. Traced, it is BLOCKED with or without
-# BASH_ENV unless it is bash, outside posix mode, with --noprofile --norc.
+# files, and a login shell a logout file, which tracing echoes the same way.
+# Traced, it is always BLOCKED; run the script without -l/-i.
 #
 # ALLOWED: the same with BASH_ENV removed first — `env -u BASH_ENV bash -x …`,
 # `env -i`, `BASH_ENV= bash -x …`, or an earlier `unset BASH_ENV` in the same
@@ -23,8 +23,7 @@
 #
 # Fail-open on input it cannot parse. KNOWN GAPS: a shebang or script that turns
 # tracing on itself, a shell named by an arbitrary variable, `export SHELLOPTS`
-# after `set -x`, wrappers not listed in WRAPPERS, and the logout file a traced
-# login shell reads on `exit`.
+# after `set -x`, and wrappers not listed in WRAPPERS.
 set -uo pipefail
 
 command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude xtrace-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude xtrace-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
@@ -319,7 +318,6 @@ def shell(words, stdin, local, depth):
     args, k = words[1:], 0
     traced, runs_string = None, False
     login, interactive = local.pop("login", False), False
-    noprofile = norc = posix = False
     while k < len(args):
         a = args[k]
         if a in ("--", "-"):
@@ -329,9 +327,6 @@ def shell(words, stdin, local, depth):
             if a == "--verbose":
                 traced = a
             login = login or a == "--login"
-            noprofile = noprofile or a == "--noprofile"
-            norc = norc or a == "--norc"
-            posix = posix or a == "--posix"
             k += 2 if a in ("--rcfile", "--init-file") else 1
             continue
         if len(a) < 2 or a[0] not in "-+":
@@ -348,12 +343,8 @@ def shell(words, stdin, local, depth):
             if letter in "oO" and k < len(args):
                 if on and letter == "o" and args[k] in ("xtrace", "verbose"):
                     traced = "-o " + args[k]
-                posix = posix or (on and letter == "o" and args[k] == "posix")
                 k += 1
-    # Only bash outside posix mode has switches that skip every startup file.
-    bashlike = words[0] in SHELL_VARS or words[0].split("/")[-1] in ("bash", "rbash")
-    skips = bashlike and not posix and noprofile and norc
-    reads_startup = (login or interactive) and not skips
+    reads_startup = login or interactive
     how = traced or local.get("shellopts")
     if how and reads_startup:
         kind = "login" if login else "interactive"
@@ -398,8 +389,8 @@ if startup:
     why = (
         f"{what} is traced and reads profile or rc files.\n"
         "Tracing prints what they load, credentials included, into the transcript.\n"
-        "Fix: skip the startup files (long options go first) —\n"
-        "    env -u BASH_ENV bash --noprofile --norc -lx script.sh"
+        "Fix: run the script without -l/-i —\n"
+        "    env -u BASH_ENV bash -x script.sh"
     )
 else:
     why = (
