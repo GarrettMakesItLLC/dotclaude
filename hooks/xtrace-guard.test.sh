@@ -77,6 +77,7 @@ block 'nohup nice -n 5 bash -x script.sh'
 block 'time bash -x script.sh'
 block 'ls | xargs -n 1 bash -x'
 block 'find . -name "*.sh" -exec bash -x {} \;'
+# shellcheck disable=SC2088  # the tilde is part of the command under test
 block '~/.claude/bin/with-check-lock.sh bash -x script.sh'
 block 'bash -c "bash -x script.sh"'
 block "eval 'bash -x script.sh'"
