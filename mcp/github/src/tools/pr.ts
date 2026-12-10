@@ -337,7 +337,8 @@ export function registerPrTools(server: McpServer): void {
         "extra GraphQL calls beyond the mutation this tool sends, and trips GitHub's secondary " +
         "rate limit under concurrent-agent load in a way a lone mutation does not (#238). " +
         "Returns `armed` (the observed state, not the mutation's say-so), plus " +
-        "`in_merge_queue`, `merge_queue_entry`, `auto_merge_request`, and `merge_state_status`. A CLEAN PR that is not queued is enqueued (`enqueuePullRequest`) and, if that fails, reported `armed: false` with the reason. On a branch with a " +
+        "`in_merge_queue`, `merge_queue_entry`, `auto_merge_request`, and `merge_state_status`. A CLEAN PR that is not queued is enqueued (`enqueuePullRequest`) and, if that fails, reported `armed: false` with the reason; that includes a branch with no queue, where GitHub " +
+        "refuses to arm a clean PR (merge it with `pr_merge`). On a branch with a " +
         "required merge queue, `auto_merge_request` stays null even when the PR is enqueued — " +
         "`in_merge_queue` is the signal there, and checking the wrong one reads as a silent " +
         "failure every time (#259).",
@@ -362,26 +363,36 @@ export function registerPrTools(server: McpServer): void {
         // than surfaced, because the caller's `method` is a preference and the
         // queue's is a rule (#259).
         let methodUsed: string | null = method;
+        // GitHub refuses to arm a PR with nothing left to wait for. That is a
+        // state to read back and report, not a failure of the call (#664).
+        let refusal: string | null = null;
         try {
-          await ghGraphQL(
-            `mutation($id: ID!, $method: PullRequestMergeMethod!) {
-              enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) {
-                clientMutationId
-              }
-            }`,
-            { id: pr.node_id, method: method.toUpperCase() },
-          );
+          try {
+            await ghGraphQL(
+              `mutation($id: ID!, $method: PullRequestMergeMethod!) {
+                enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) {
+                  clientMutationId
+                }
+              }`,
+              { id: pr.node_id, method: method.toUpperCase() },
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (!/merge (strategy|method)/i.test(msg)) throw err;
+            methodUsed = null;
+            await ghGraphQL(
+              `mutation($id: ID!) {
+                enablePullRequestAutoMerge(input: { pullRequestId: $id }) {
+                  clientMutationId
+                }
+              }`,
+              { id: pr.node_id },
+            );
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          if (!/merge (strategy|method)/i.test(msg)) throw err;
-          await ghGraphQL(
-            `mutation($id: ID!) {
-              enablePullRequestAutoMerge(input: { pullRequestId: $id }) {
-                clientMutationId
-              }
-            }`,
-            { id: pr.node_id },
-          );
+          if (!/in clean status/i.test(msg)) throw err;
+          refusal = msg;
           methodUsed = null;
         }
 
@@ -468,8 +479,11 @@ export function registerPrTools(server: McpServer): void {
             ? `PR #${number} is mergeable (CLEAN) but neither queued nor merging` +
               (autoMerge ? ", although an auto-merge request is set" : "") +
               (enqueueError ? `; enqueue failed: ${enqueueError}` : "") +
-              ". It will not merge on its own: merge it, or enqueue it, then re-check."
-            : `The mutation succeeded but PR #${number} is not armed: neither queued nor carrying ` +
+              ". It will not merge on its own: merge it (`pr_merge`), or enqueue it, then re-check."
+            : refusal
+              ? `PR #${number} is not armed: ${refusal} (mergeStateStatus now: ` +
+                `${observed?.mergeStateStatus ?? "unknown"}). Re-check the PR before merging.`
+              : `The mutation succeeded but PR #${number} is not armed: neither queued nor carrying ` +
               `an auto-merge request (mergeStateStatus: ${observed?.mergeStateStatus ?? "unknown"}). ` +
               "GitHub no-ops this on a PR not yet eligible — most often checks still running — " +
               "rather than erroring. Call again once checks finish; do NOT treat this as armed " +

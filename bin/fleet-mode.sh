@@ -39,15 +39,17 @@
 #   worse than no answer: it tells a session to trust a gate that is not running.
 #
 # COST
+#   `status` answers from a cache younger than the soft TTL and re-probes in the
+#   foreground otherwise: whoever asks is about to act on the answer.
 #   `report` is cache-first and is what the SessionStart hook calls. A warm
 #   cache costs one small file read. A cold cache pays one bounded `gh api` call
 #   once per repo per TTL; a soft-stale cache serves the old answer and refreshes
 #   detached, so only the first session on a machine ever waits.
 #
 #   fleet-mode.sh probe  [--dir PATH] [--repo owner/name] [--json]
-#   fleet-mode.sh [status] [--repo owner/name] [--json]   (the action may be omitted)
+#   fleet-mode.sh [status] [--dir PATH] [--repo owner/name] [--json]
+#                                       (the action may be omitted)
 #   fleet-mode.sh report [--dir PATH] [--hook-json]
-#   fleet-mode.sh status [--dir PATH]
 #   fleet-mode.sh clear  [--dir PATH]
 #
 # Exit codes: 0 ok / 1 usage or hard error. Never non-zero for "CI is refused" —
@@ -76,7 +78,7 @@ RUNS_WINDOW="${FLEET_MODE_RUNS_WINDOW:-20}"
 INSTANT_SECONDS="${FLEET_MODE_INSTANT_SECONDS:-20}"
 
 die() { echo "$PROG: $*" >&2; exit 1; }
-usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
+usage() { sed -n '2,/^set -uo/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
 
 # --- arguments --------------------------------------------------------------
 [ $# -ge 1 ] || usage 1
@@ -411,6 +413,17 @@ cache_age() {
   echo $(( now - mtime ))
 }
 
+# The cached verdict, or nothing when the file is not one: an unreadable cache
+# renders as silence, which reads as healthy.
+read_cache() {
+  python3 -c '
+import json, sys
+raw = open(sys.argv[1]).read()
+if "ci" in json.loads(raw):
+    print(raw.strip())
+' "$cache_file" 2>/dev/null
+}
+
 # --- the declaration --------------------------------------------------------
 read_marker() {
   [ -f "$marker_file" ] || { echo ""; return; }
@@ -622,9 +635,13 @@ case "$ACTION" in
     ;;
 
   status)
+    age="$(cache_age)"
     verdict=""
-    [ -f "$cache_file" ] && verdict="$(cat "$cache_file" 2>/dev/null)"
-    [ -n "$verdict" ] || verdict="$(probe)"
+    [ -n "$age" ] && [ "$age" -lt "$SOFT_TTL" ] && verdict="$(read_cache)"
+    if [ -z "$verdict" ]; then
+      verdict="$(probe)"
+      write_cache "$verdict" || true
+    fi
     if [ "$AS_JSON" = 1 ]; then
       printf '%s\n' "$verdict"
     else
@@ -638,7 +655,7 @@ case "$ACTION" in
     age="$(cache_age)"
     verdict=""
     if [ -n "$age" ] && [ "$age" -lt "$STALE_MAX" ]; then
-      verdict="$(cat "$cache_file" 2>/dev/null)"
+      verdict="$(read_cache)"
       # Soft-stale: the answer on disk is good enough to act on now, and a
       # detached refresh makes the NEXT session's answer current. Nothing waits.
       # The answer is served up to STALE_MAX old: a session start never blocks

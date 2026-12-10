@@ -326,6 +326,21 @@ rc=0; out="$(FLEET_MODE_RUNS_JSON="$TMP/healthy.json" "$CLI" report --dir "$REPO
 [ "$rc" = 0 ] || { echo "FAIL (corrupt cache): exit $rc"; fail=1; }
 wantnot "corrupt cache" "REFUSING" "$out"
 
+out="$(printf 'not json' > "$FLEET_MODE_CACHE_DIR/GarrettMakesItLLC_fixture.json"
+  FLEET_MODE_RUNS_JSON="$TMP/refused.json" "$CLI" status --dir "$REPO" 2>&1)"
+want "status re-probes a corrupt cache" "CI IS REFUSING JOBS" "$out"
+
+# --- 11b. status serves a cache under the soft TTL and re-probes an older one
+fresh; marker -
+run_probe healthy >/dev/null
+out="$(FLEET_MODE_RUNS_JSON="$TMP/does-not-exist.json" "$CLI" status --dir "$REPO")"
+want "status serves a fresh cache" "CI is healthy" "$out"
+touch -d '2 hours ago' "$FLEET_MODE_CACHE_DIR/GarrettMakesItLLC_fixture.json"
+out="$(FLEET_MODE_RUNS_JSON="$TMP/refused.json" "$CLI" status --dir "$REPO")"
+want "status re-probes a stale cache" "CI IS REFUSING JOBS" "$out"
+out="$(FLEET_MODE_RUNS_JSON="$TMP/does-not-exist.json" "$CLI" status --dir "$REPO")"
+want "status caches its re-probe" "CI IS REFUSING JOBS" "$out"
+
 # --- 12. A corrupt declaration is ignored, not obeyed -----------------------
 fresh
 mkdir -p "$REPO/.claude"; printf '{{{ not json' > "$REPO/.claude/fleet-mode.json"
