@@ -217,16 +217,12 @@ doctor() {
     echo "    · gh is installed but not authenticated — \`gh auth login\`"
   fi
 
-  # The one per-machine secret this repo's own registry declares. Gitignored by
-  # design, so it is never a symlink problem and would never be seen above.
-  local settings_local="$CLAUDE_DIR/settings.local.json"
-  if [ ! -f "$settings_local" ]; then
-    echo "    · settings.local.json — absent (per-machine secrets; see integrations.md#per-machine-secrets)"
-  elif command -v python3 >/dev/null 2>&1 && \
-       ! python3 -c "import json,sys; sys.exit(0 if json.load(open('$settings_local')).get('env',{}).get('UPLOAD_POST_API_KEY') else 1)" 2>/dev/null; then
-    echo "    · UPLOAD_POST_API_KEY not set in settings.local.json — the upload-post MCP will 401"
+  # The one per-machine secret this repo's own registry declares. The helper's
+  # output is the key itself.
+  if "$REPO_DIR/bin/upload-post-headers.sh" >/dev/null 2>&1; then
+    echo "    ✓ UPLOAD_POST_API_KEY"
   else
-    echo "    ✓ settings.local.json"
+    echo "    · UPLOAD_POST_API_KEY not found — the upload-post MCP will 401 (integrations.md#per-machine-secrets)"
   fi
 
   if [ "$problems" -eq 0 ]; then
@@ -391,26 +387,30 @@ fi
 
 # --------------------------------------------------------------------------
 # Remote HTTP MCP servers that authenticate with a static API key (not OAuth,
-# not a marketplace plugin). The server URL is reproducible and lives here, but
-# the key is a per-machine secret kept out of this repo and supplied via
-# $UPLOAD_POST_API_KEY (set in ~/.claude/settings.local.json `env`; see
-# integrations.md). We register the header with the literal
-# ${UPLOAD_POST_API_KEY} placeholder, which Claude Code expands from the session
-# env at runtime — so no key is ever written to a version-controlled file.
+# not a marketplace plugin). The server URL is reproducible and lives here; the
+# key is a per-machine secret that bin/upload-post-headers.sh reads at connect
+# time, from the environment or a local env file, so a headless session
+# authenticates too and no key is written to a config file.
 # --------------------------------------------------------------------------
 if command -v claude >/dev/null 2>&1; then
   echo
   echo "→ Registering upload-post MCP (Upload-Post social publishing, user scope)"
-  if claude mcp get upload-post >/dev/null 2>&1; then
-    echo "  already registered: upload-post (run \`claude mcp remove upload-post\` to re-add)"
+  if python3 -c 'import json,os,sys; sys.exit(0 if "headersHelper" in json.load(open(os.path.expanduser("~/.claude.json")))["mcpServers"]["upload-post"] else 1)' 2>/dev/null; then
+    echo "  already registered: upload-post"
   else
-    claude mcp add --scope user --transport http upload-post \
-      https://mcp.upload-post.com/mcp \
-      --header 'Authorization: ApiKey ${UPLOAD_POST_API_KEY}'
-    echo "  registered: upload-post (user scope)"
+    claude mcp remove --scope user upload-post >/dev/null 2>&1 || true
+    if claude mcp add-json --scope user upload-post \
+      "{\"type\":\"http\",\"url\":\"https://mcp.upload-post.com/mcp\",\"headersHelper\":\"$REPO_DIR/bin/upload-post-headers.sh\"}"; then
+      echo "  registered: upload-post (user scope)"
+    else
+      # Never leave the machine without the server the remove above took away.
+      claude mcp add --scope user --transport http upload-post https://mcp.upload-post.com/mcp \
+        --header 'Authorization: ApiKey ${UPLOAD_POST_API_KEY}' || true
+      echo "  WARNING: could not register the headers helper; registered the static header instead" >&2
+    fi
   fi
-  if [ -z "${UPLOAD_POST_API_KEY:-}" ]; then
-    echo "  NOTE: set UPLOAD_POST_API_KEY in ~/.claude/settings.local.json \`env\` — see integrations.md" >&2
+  if ! "$REPO_DIR/bin/upload-post-headers.sh" >/dev/null 2>&1; then
+    echo "  NOTE: no UPLOAD_POST_API_KEY found — see integrations.md" >&2
   fi
 fi
 

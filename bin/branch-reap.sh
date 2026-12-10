@@ -16,7 +16,9 @@
 # A branch is DELETED only when it is gone from the remote (or fully merged into
 # the trunk) AND every commit on it is accounted for: its tip is an ancestor of
 # the trunk, or every file it changed has identical content on the trunk (a
-# squash merge). Anything else is KEPT and the reason printed: commits that
+# squash merge), or it is the head, or an ancestor of the head, of a pull request
+# merged into the trunk or main (asked of GitHub through `gh`; not in --summary
+# or --nudge, which stay offline). Anything else is KEPT and the reason printed: commits that
 # exist nowhere else are never deleted. Also kept always: a branch checked out in
 # any worktree, the trunk and protected names (main, master, dev, develop, trunk,
 # release/*, hotfix/*). Deleted tips are recorded in
@@ -76,6 +78,26 @@ on_trunk() {
   return 0
 }
 
+# landed_by_pr <sha>: a merged pull request's head holds this tip. The trunk may
+# have moved past every file it touched, which on_trunk cannot see through.
+landed_by_pr() {
+  local sha="$1" base head
+  [ "$summary" = 0 ] && command -v gh >/dev/null 2>&1 || return 1
+  while read -r base head; do
+    [ "$base" = "$trunk" ] || [ "$base" = main ] || continue
+    [ "$head" = "$sha" ] && return 0
+    if g cat-file -e "$head^{commit}" 2>/dev/null; then
+      g merge-base --is-ancestor "$sha" "$head" 2>/dev/null && return 0
+    else
+      case "$(cd "$dir" && gh api "repos/{owner}/{repo}/compare/$sha...$head" --jq .status 2>/dev/null)" in
+        ahead | identical) return 0 ;;
+      esac
+    fi
+  done < <(cd "$dir" && gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
+    --jq '.[] | select(.merged_at != null) | "\(.base.ref) \(.head.sha)"' 2>/dev/null)
+  return 1
+}
+
 gone=0 delete=() keep=()
 while IFS=$'\t' read -r name sha track; do
   [ -n "$name" ] || continue
@@ -88,7 +110,7 @@ while IFS=$'\t' read -r name sha track; do
   # A merged branch that still tracks a live remote branch is the remote's to delete.
   if [ "$is_gone" = 0 ] && g config --get "branch.$name.remote" >/dev/null 2>&1; then continue; fi
   if grep -qxF "$name" <<<"$checked_out"; then keep+=("$name|checked out in a worktree"); continue; fi
-  if on_trunk "$sha"; then delete+=("$name|$sha"); else
+  if on_trunk "$sha" || landed_by_pr "$sha"; then delete+=("$name|$sha"); else
     n="$(g rev-list --count "$tsha..$sha" 2>/dev/null || echo '?')"
     keep+=("$name|$n commit(s) not on $trunk (remote branch is gone: this may be the only copy)")
   fi

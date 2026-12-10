@@ -15,14 +15,17 @@
 #   a marker file go stale exactly when it matters:
 #
 #   1. IS CI ANSWERING? Observable, and it changes without anyone editing
-#      anything. So it is PROBED, never declared. The signature of a billing
-#      refusal is specific and cheap to read: a workflow run that concludes
-#      `failure` seconds after it started, with jobs that ran zero steps, across
-#      more than one workflow. Nothing a repo's own code does looks like that.
-#   2. HAS DEGRADED MODE BEEN AUTHORIZED? Not observable at all. Entering
-#      degraded mode lifts branch protection, which the skill makes explicitly
-#      the owner's call, in writing. So it IS declared: `.claude/fleet-mode.json`
-#      in the repo, committed, which makes it remote state the whole fleet reads
+#      anything. So it is PROBED, never declared. A billing refusal names itself:
+#      a job of a recent failed run that executed zero steps carries an
+#      annotation about payments or the spending limit. One such job is the
+#      verdict, however many other runs executed: a refusal starts mid-window,
+#      and can hit only the late jobs of one run. Where no annotation can be
+#      read, the shape stands in: runs that conclude `failure` seconds after
+#      starting, across more than one workflow, with nothing recent executing.
+#   2. IS THE REPO IN DEGRADED MODE? Not observable at all. It is standing owner
+#      policy, and the agent that sees the refusal declares it. So it IS
+#      declared: `.claude/fleet-mode.json` in the repo, committed, which makes it
+#      remote state the whole fleet reads
 #      the same way — consistent with the skill's "coordination lives on the
 #      remote", unlike a gitignored dotfile on one box.
 #
@@ -180,9 +183,9 @@ has_workflows() {
 
 classify() {
   local runs_json="$1" workflows="$2"
-  FLEET_SLUG="$slug" FLEET_WORKFLOWS="$workflows" \
+  FLEET_SLUG="$slug" FLEET_WORKFLOWS="$workflows" FLEET_TIMEOUT="$PROBE_TIMEOUT" \
   FLEET_INSTANT="$INSTANT_SECONDS" FLEET_WINDOW="$RUNS_WINDOW" python3 -c '
-import json, os, sys, time
+import json, os, re, subprocess, sys, time
 from datetime import datetime
 
 slug = os.environ["FLEET_SLUG"]
@@ -219,11 +222,66 @@ if not runs:
         emit("unknown", "workflows are declared but no run has ever been recorded")
     emit("absent", "this repo declares no workflows and has no Actions runs")
 
-# Only the events that GATE A MERGE carry information about whether CI can be
-# the gate. `deployment_status`, `schedule`, `dynamic` and friends run on their
-# own cadence and conclude `skipped` constantly; counting them is how a feed
-# full of deploys hides a refusal (#381).
+# Only the events that GATE A MERGE say whether CI can be the gate.
 GATING_EVENTS = {"push", "pull_request", "merge_group", "workflow_dispatch"}
+
+# The refusal in its own words. Reads at most three failed runs from the newest
+# eight, of any event, and none that started before a gating run which then
+# succeeded: that success is the recovery. The whole probe shares one timeout.
+# FLEET_MODE_API_DIR substitutes fixture files for the API; a fixture run list
+# without it reads no annotations.
+BILLING = re.compile(r"recent account payments have failed|spending limit needs to be increased", re.I)
+deadline = float(os.environ.get("FLEET_STARTED") or time.time()) + float(os.environ.get("FLEET_TIMEOUT") or 8)
+
+def api(path):
+    fixtures = os.environ.get("FLEET_MODE_API_DIR")
+    try:
+        if fixtures:
+            with open(os.path.join(fixtures, path.split("?")[0].replace("/", "_") + ".json")) as fh:
+                return json.load(fh)
+        left = deadline - time.time()
+        if os.environ.get("FLEET_MODE_RUNS_JSON") or left <= 0:
+            return None
+        res = subprocess.run(["gh", "api", "repos/%s/%s" % (slug, path)],
+                             capture_output=True, text=True, timeout=left)
+        return json.loads(res.stdout) if res.returncode == 0 else None
+    except Exception:
+        return None
+
+def billing_refusal():
+    done = [r for r in runs if r.get("status") == "completed"
+            and r.get("conclusion") not in ("skipped", "cancelled")]
+    done.sort(key=lambda r: ts(r.get("run_started_at") or r.get("created_at")) or 0, reverse=True)
+    looked = 0
+    for r in done[:8]:
+        if r.get("conclusion") == "success" and r.get("event") in GATING_EVENTS:
+            return None
+        if r.get("conclusion") != "failure" or not r.get("id"):
+            continue
+        if looked >= 3:
+            return None
+        looked += 1
+        jobs = (api("actions/runs/%s/jobs?per_page=100" % r["id"]) or {}).get("jobs") or []
+        for job in jobs:
+            if job.get("conclusion") != "failure" or job.get("steps"):
+                continue
+            notes = api("check-runs/%s/annotations" % job.get("id")) or []
+            if any(BILLING.search(str(n.get("message", ""))) for n in notes):
+                return r, job
+            break  # one zero-step job speaks for its run
+    return None
+
+refusal = billing_refusal()
+if refusal:
+    r, job = refusal
+    emit("refused",
+         "Actions is refusing jobs for billing: a job ran zero steps and is annotated "
+         "with a payments or spending-limit failure",
+         "run %s (%s), job %s" % (r["id"], r.get("name") or "?", job.get("name") or "?"))
+
+# `deployment_status`, `schedule`, `dynamic` and friends run on their own
+# cadence and conclude `skipped` constantly; counting them is how a feed full of
+# deploys hides a refusal (#381).
 gating = [r for r in runs if r.get("event") in GATING_EVENTS]
 # Fall back to the whole feed rather than answering "unknown" about a repo
 # whose CI genuinely only runs on a schedule — a worse answer than the one the
@@ -323,6 +381,8 @@ emit("unknown",
 probe() {
   local runs rc wf=0
   has_workflows && wf=1
+  local started
+  started="$(date +%s)"
   runs="$(fetch_runs)"; rc=$?
   if [ "$rc" -ne 0 ] || [ -z "$runs" ]; then
     local why="the Actions API could not be reached"
@@ -331,7 +391,7 @@ probe() {
       "$slug" "$why" "$(date +%s)"
     return 0
   fi
-  classify "$runs" "$wf"
+  FLEET_STARTED="$started" classify "$runs" "$wf"
 }
 
 write_cache() {
@@ -484,9 +544,8 @@ elif ci == "refused":
     lines.append(
         "There is no gate on this repo right now. A PR that shows no failing check is\n"
         "UNMEASURED, not green — do not merge on it.\n"
-        "Entering degraded mode lifts branch protection, which is the call of the owner in\n"
-        "writing, not something an agent decides: observe it, say so on the coordination issue, and stop.\n"
-        "Until then you may still batch and validate locally (`bin/ci-replica.sh`).\n"
+        "Degraded mode is standing owner policy: declare it on the coordination issue, validate\n"
+        "with `bin/ci-replica.sh`, and proceed. Without a passing replica there is no merge.\n"
         "Read " + skill + "."
     )
     warn = replica_warning()

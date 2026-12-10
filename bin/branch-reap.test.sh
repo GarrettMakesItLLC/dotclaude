@@ -6,6 +6,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BR="$HERE/branch-reap.sh"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fail=0
+# No network: only the merged-PR cases below provide an answering `gh`.
+mkdir -p "$TMP/nogh"; printf '#!/bin/sh\nexit 1\n' >"$TMP/nogh/gh"; chmod +x "$TMP/nogh/gh"
+export PATH="$TMP/nogh:$PATH"
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fail=1; }
 
@@ -53,6 +56,29 @@ mkbranch g1 g1f; git -C "$W" push -q origin --delete g1
 G fetch -q --prune origin
 OUT="$(BRANCH_REAP_WARN_GONE=1 "$BR" --dir "$W" --summary 2>&1)"
 grep -q 'WORKSPACE HYGIENE' <<<"$OUT" && ok "summary names the clutter once over the threshold" || bad "summary: $OUT"
+echo "  (merged pull requests)"
+# The trunk moved past the file after the squash merge, so content cannot tell;
+# the merged PR's head can. A stub gh answers per commit.
+mkbranch pr-tip p1; mkbranch pr-ancestor p2; mkbranch pr-elsewhere p3
+G checkout -q pr-ancestor; echo more >> "$W/p2"; G commit -qam more; head2="$(G rev-parse HEAD)"
+G reset -q --hard HEAD~1; G checkout -q main
+for b in pr-tip pr-ancestor pr-elsewhere; do git -C "$W" push -q origin --delete "$b"; done
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/gh" <<S
+#!/bin/sh
+case "\$2" in
+  */commits/$(G rev-parse pr-tip)/pulls) echo "main $(G rev-parse pr-tip)" ;;
+  */commits/$(G rev-parse pr-ancestor)/pulls) echo "main $head2" ;;
+  */commits/$(G rev-parse pr-elsewhere)/pulls) echo "some-feature $(G rev-parse pr-elsewhere)" ;;
+esac
+S
+chmod +x "$TMP/bin/gh"
+OUT="$(PATH="$TMP/bin:$PATH" "$BR" --dir "$W" 2>&1)"
+grep -q 'WOULD  delete pr-tip' <<<"$OUT" && ok "a tip that is a merged PR's head is landed" || bad "$OUT"
+grep -q 'WOULD  delete pr-ancestor' <<<"$OUT" && ok "so is an ancestor of one" || bad "$OUT"
+grep -q 'KEEP   pr-elsewhere' <<<"$OUT" && ok "a PR merged into another branch lands nothing" || bad "$OUT"
+grep -q 'KEEP   unmerged' <<<"$OUT" && ok "a branch with no merged PR is still kept" || bad "$OUT"
+
 "$BR" --bogus >/dev/null 2>&1; [ "$?" = 1 ] && ok "unknown option is rejected" || bad "accepted --bogus"
 
 [ "$fail" = 0 ] && echo "branch-reap: all cases passed"
