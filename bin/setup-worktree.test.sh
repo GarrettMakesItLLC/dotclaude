@@ -244,6 +244,8 @@ mk_mirror "$N" '{ "worktree": { "strategy": "mirror",
 Z="$N/.worktrees/w"
 echo '{ "lockfileVersion": 3, "packages": { "apps/web/node_modules/foo": { "version": "1.0.0" }, "apps/web/node_modules/bar": { "version": "1.0.0" }, "node_modules/zed/node_modules/bar": { "version": "0.5.0" } } }' >"$N/package-lock.json"
 git -C "$N" commit -qam "two copies of bar"
+# Rewritten after the install stamp, so dated back or the main tree reads as stale.
+touch -d '2000-01-01' "$N/package-lock.json"
 echo '{ "lockfileVersion": 3, "packages": { "apps/web/node_modules/foo": { "version": "1.0.0" }, "apps/web/node_modules/bar": { "version": "2.0.0" }, "node_modules/zed/node_modules/bar": { "version": "0.5.0" } } }' >"$Z/package-lock.json"
 run "$Z"
 grep -qx 'bar' "$Z/.exempt" && ok "the moved nested package is exempt" || bad "exempt: $(cat "$Z/.exempt" 2>&1) $OUT"
