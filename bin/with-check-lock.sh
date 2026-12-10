@@ -473,7 +473,8 @@ holder_alive() {
 
 describe() {
   local file="$1" started pid cmd since
-  if [ -r "$file" ] && IFS=$'\t' read -r started pid cmd since <"$file"; then
+  # A holder removes its own record as it exits, so the open itself may fail.
+  if IFS=$'\t' read -r started pid cmd since 2>/dev/null <"$file"; then
     if ! is_pid "$pid" || ! is_pid "$started"; then
       echo "free — an unreadable holder record"
     elif holder_alive "$pid" "$since"; then
@@ -502,6 +503,27 @@ readers() {
   fi
 }
 
+# Who actually holds what this waiter wants: the running writer and every live
+# slot. A queued writer is named apart, because it holds nothing.
+live_stamp() {
+  local started pid cmd since
+  IFS=$'\t' read -r started pid cmd since 2>/dev/null <"$1" || return 1
+  is_pid "$started" && [ "$pid" != "$$" ] && holder_alive "$pid" "$since"
+}
+
+holders() {
+  local file found=""
+  for file in "$lock_dir/$LOCK_NAME.gate.info" "$lock_dir/$LOCK_NAME".[0-9]*.info; do
+    live_stamp "$file" || continue
+    printf '%s%s' "${found:+; }" "$(describe "$file")"
+    found=1
+  done
+  [ -n "$found" ] || printf 'a holder with no live record'
+  if live_stamp "$lock_dir/$LOCK_NAME.queued.info"; then
+    printf ' (queued, not holding: %s)' "$(describe "$lock_dir/$LOCK_NAME.queued.info")"
+  fi
+}
+
 give_up() {
   echo "✗ with-check-lock: gave up after $(human "$1") — nothing was run." >&2
   echo "$2" >&2
@@ -512,13 +534,13 @@ give_up() {
 # Block on a lock with a heartbeat and a deadline. `flock -w` does the sleeping,
 # so this is a wait rather than a poll.
 wait_lock() {
-  local fd="$1" mode="$2" holder="$3" waited=0
+  local fd="$1" mode="$2" waited=0
   while ! flock -w "$report_secs" "$mode" "$fd"; do
     waited=$((waited + report_secs))
-    echo "⏳ with-check-lock: waiting $(human "$waited") on $(describe "$holder")"
+    echo "⏳ with-check-lock: waiting $(human "$waited") on $(holders)"
     note_if_idle "$waited"
     if [ "$lock_timeout" -gt 0 ] && [ "$waited" -ge "$lock_timeout" ]; then
-      give_up "$waited" "  The check lock is held by $(describe "$holder")."
+      give_up "$waited" "  The check lock is held by $(holders)."
     fi
   done
 }
@@ -652,30 +674,28 @@ run_command() {
 # Order is always intent → gate → slot, and only the writer ever holds intent
 # past the gate, so there is no cycle to deadlock on.
 gate() {
-  local mode="$1" holder="$2"
+  local mode="$1"
   exec 8>"$lock_dir/$LOCK_NAME.intent.lock"
-  wait_lock 8 -x "$holder"
+  wait_lock 8 -x
 
   exec 7>"$lock_dir/$LOCK_NAME.gate.lock"
-  wait_lock 7 "$mode" "$holder"
+  wait_lock 7 "$mode"
 }
 
 if [ -n "$writer" ]; then
-  # Stamped before the wait, not after it: a reader blocked at the door has to be
-  # able to name the install that is coming, not just the one already running.
-  stamp "$lock_dir/$LOCK_NAME.gate.info" "$@"
-  gate -x "$lock_dir/$LOCK_NAME.gate.info"
-  # Re-stamped now that the gate is actually held: the row above announced a
-  # queued install, and a reader that arrives during the run needs the one that
-  # is running. It also re-takes ownership of the row from any writer that queued
-  # behind us and overwrote it, so `reap_stamp` clears it on the way out.
+  # A queued install is announced under its own record, so a waiter can name it
+  # without mistaking it for the holder; the gate record is written only once the
+  # gate is held.
+  stamp "$lock_dir/$LOCK_NAME.queued.info" "$@"
+  gate -x
+  reap_stamp
   stamp "$lock_dir/$LOCK_NAME.gate.info" "$@"
   # fds 7 and 8 are held by THIS shell for as long as the install runs, and
   # released by the kernel when it exits, however it exits.
   run_command "$@"
 fi
 
-gate -s "$lock_dir/$LOCK_NAME.gate.info"
+gate -s
 
 if [ -n "$light" ]; then
   exec 8>&-

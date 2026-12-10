@@ -297,4 +297,13 @@ git init -q "$TMP/none"
 run "$TMP/none"
 [ "$RC" = 1 ] && grep -q 'has not opted in' <<<"$OUT" && ok "refused" || bad "rc=$RC $OUT"
 
+echo "setup-worktree: a second run never proceeds beside one still bootstrapping"
+lk="${TMPDIR:-/tmp}/setup-worktree.$(printf '%s' "$W" | cksum | cut -d' ' -f1).lock"
+( exec 9>"$lk"; flock 9; touch "$TMP/held"; sleep 3 ) & holder=$!
+for _ in $(seq 1 100); do [ -e "$TMP/held" ] && break; sleep 0.05; done
+before="$(wc -l <"$R/install.log")"
+OUT="$(SETUP_WORKTREE_WAIT_SECS=1 "$SW" "$W" 2>&1)"; RC=$?
+[ "$RC" = 75 ] && [ "$(wc -l <"$R/install.log")" = "$before" ] && ok "exits 75 and installs nothing" || bad "rc=$RC $OUT"
+wait "$holder"
+
 exit "$fail"

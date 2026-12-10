@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# dotclaude worktree-bootstrap — PostToolUse hook (matcher: Bash).
+# dotclaude worktree-bootstrap — PostToolUse and PostToolUseFailure hook
+# (matcher: Bash).
 #
 # The COMPLEMENT to worktree-guard.sh: the guard FORCES agents into an isolated
 # `.worktrees/` checkout, but a fresh worktree has no `.env.local`, no generated
@@ -20,6 +21,14 @@
 #
 # The hook's message reaches the agent as `additionalContext` JSON on stdout: a
 # PostToolUse hook's stderr is not surfaced on exit 0.
+#
+# A failed Bash call fires PostToolUseFailure instead, and the add may have
+# succeeded before a later command failed, so both events are registered. On a
+# failure only a linked worktree with no bootstrap marker and no node_modules is
+# primed: the failure may be the add itself, over someone else's tree.
+#
+# One bootstrap per worktree: a lock in the tree's git-dir is held for as long as
+# the detached run lives, and a second trigger meanwhile does nothing.
 #
 # Fail-open by design: no python3, unparseable input, no match, or any error
 # exits 0 and stays silent. A bootstrap hook that blocks a shell is far worse
@@ -53,6 +62,15 @@ try:
 except Exception:
     print("")
 ' 2>/dev/null)" || payload_cwd=""
+
+event="$(printf '%s' "$input" | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin).get("hook_event_name", "") or "")
+except Exception:
+    print("")
+' 2>/dev/null)" || event=""
+[ "$event" = PostToolUseFailure ] || event=PostToolUse
 
 # Only care about `git worktree add`. Anything else: silent no-op.
 #
@@ -199,14 +217,25 @@ prime_one() {
   [ -n "$wt_git_dir" ] || wt_git_dir="$target"
   log="$wt_git_dir/worktree-bootstrap.log"
   rc_file="$wt_git_dir/worktree-bootstrap.rc"
+  if [ "$event" = PostToolUseFailure ]; then
+    [ "$wt_git_dir" != "$(git -C "$target" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] || return 0
+    if [ -e "$rc_file" ] || [ -d "$target/node_modules" ]; then return 0; fi
+  fi
+  # The detached shell inherits fd 8 and so holds the lock until it exits; the
+  # script itself gets it closed, so nothing it spawns can extend the hold.
+  if command -v flock >/dev/null 2>&1; then
+    exec 8>"$wt_git_dir/worktree-bootstrap.lock"
+    flock -n 8 || { exec 8>&-; return 0; }
+  fi
   rm -f "$rc_file" 2>/dev/null || true
 
   # Every path is its own argv entry, so a space or quote can't break the
   # redirection.
   (
-    nohup sh -c '"$1" "$2" > "$3" 2>&1; echo $? > "$4"' _ \
+    nohup sh -c '"$1" "$2" > "$3" 2>&1 8>&-; echo $? > "$4"' _ \
       "$script" "$target" "$log" "$rc_file" >/dev/null 2>&1 &
   )
+  exec 8>&-
 
   messages="${messages}dotclaude worktree-bootstrap: priming $target in the background with $script.
 Log: $log
@@ -293,6 +322,6 @@ done <<<"$targets"
 
 python3 -c '
 import json, sys
-print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": sys.argv[1]}}))
-' "$messages" 2>/dev/null || true
+print(json.dumps({"hookSpecificOutput": {"hookEventName": sys.argv[2], "additionalContext": sys.argv[1]}}))
+' "$messages" "$event" 2>/dev/null || true
 exit 0

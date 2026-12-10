@@ -115,6 +115,27 @@ must_pass "sentinel unquoted" "token=inline-expansion"
 must_pass "name mapping JSON" '{"credentials": {"namespaced": {"RT_DATABASE_URL": "DATABASE_URL", "RT_DIRECT_URL": "DIRECT_URL"}}}'
 must_pass "name mapping env" "$(printf 'RT_DATABASE_URL=DATABASE_URL\nSERVICE_TOKEN=GITHUB_TOKEN_VALUE')"
 
+# A JOSE header is shared by every token of one algorithm, so a committed
+# placeholder JWT is not a fragment of a stored one (#641). The stored token's
+# payload still is.
+b64url() { python3 -c 'import base64,sys; print(base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip("="))' "$1"; }
+JOSE="$(b64url '{"alg":"HS256","typ":"JWT"}')"
+STORED_PAYLOAD="$(b64url '{"role":"stored-fixture-role"}')"
+printf 'SERVICE_ROLE_KEY=%s.%s.%s\n' "$JOSE" "$STORED_PAYLOAD" "SigAAAAAAAAAAAAAAAA" >"$FAKE_HOME/.config/secrets/jwt.env"
+must_pass "placeholder JWT sharing a header (#641)" "VITE_SUPABASE_ANON_KEY: $JOSE.$(b64url '{"role":"anon-placeholder"}').c2ln"
+must_redact "stored JWT payload fragment (#641)" "payload $STORED_PAYLOAD" "$STORED_PAYLOAD" "a fragment of a stored secret"
+rm -f "$FAKE_HOME/.config/secrets/jwt.env"
+
+# An event-name constant under a credential-looking name (#638).
+must_pass "Java event constant (#638)" 'private static final String EVENT_TOKEN_ERROR = "registrationError";'
+must_redact "generated value under an EVENT_ name (#638)" "EVENT_TOKEN_ERROR = \"$FAKE_VAL\"" "$FAKE_VAL" "the value of EVENT_TOKEN_ERROR"
+must_redact "camelCase value under a token name (#638)" 'API_TOKEN = "registrationError"' "registrationError" "the value of API_TOKEN"
+
+# A Sentry DSN for org 0 / project 0 is a placeholder; a real org's is not (#638).
+DSN_KEY="abcdef0123456789abcdef0123456789"
+must_pass "zero-project DSN (#638)" "VITE_SENTRY_DSN=https://${DSN_KEY}@o0.ingest.sentry.io/0"
+must_redact "real-org DSN (#638)" "VITE_SENTRY_DSN=https://${DSN_KEY}@o4501.ingest.sentry.io/4502" "$DSN_KEY" "VITE_SENTRY_DSN"
+
 # A dict repr / object literal pairs a quoted value with its key anywhere on a
 # line (#478): an App Store Connect attributes dict printed with `print(a)`.
 must_redact "Python dict repr" "{'contactEmail': 'r@example.org', 'demoAccountName': 'reviewer', 'demoAccountPassword': '$FAKE_VAL', 'demoAccountRequired': True}" "$FAKE_VAL" "the value of demoAccountPassword"

@@ -370,6 +370,36 @@ two="$(sort "$TMP/two-record" 2>/dev/null | tr '\n' ' ')"
 [ "$two" = "$D/.worktrees/a $D/.worktrees/b " ] \
   || { echo "FAIL (#612): two worktree adds in one call primed: '$two'"; fail=1; }
 
+# --- #642: a second trigger while one bootstrap runs starts nothing; #639: a
+# failed command still primes the tree its `worktree add` created, once.
+E="$TMP/repo-e"
+mkdir -p "$E/bin"; git init --quiet "$E"
+git -C "$E" config user.email t@t; git -C "$E" config user.name t
+cat > "$E/bin/setup-worktree.sh" <<EOF
+#!/usr/bin/env bash
+echo run >> "$TMP/e-record"
+sleep 1
+EOF
+chmod +x "$E/bin/setup-worktree.sh"
+echo x > "$E/f"; git -C "$E" add -A; git -C "$E" commit --quiet -m init
+git -C "$E" worktree add --quiet "$E/.worktrees/w" -b feat/w
+fire() { # <event>
+  python3 -c '
+import json,sys
+print(json.dumps({"hook_event_name":sys.argv[2],"tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":"git worktree add .worktrees/w -b feat/w && false"}}))
+' "$E" "$1" | CLAUDE_PROJECT_DIR="$E" "$HOOK" 2>/dev/null
+}
+first="$(fire PostToolUseFailure)"
+second="$(fire PostToolUse)"
+grep -q '"PostToolUseFailure"' <<<"$first" && grep -q "priming $E/.worktrees/w" <<<"$first" \
+  || { echo "FAIL (#639): a failed call did not prime its worktree: $first"; fail=1; }
+[ -z "$second" ] || { echo "FAIL (#642): a second trigger primed again: $second"; fail=1; }
+egd="$(git -C "$E/.worktrees/w" rev-parse --path-format=absolute --git-dir)"
+wait_for "$egd/worktree-bootstrap.rc" || { echo "FAIL (#642): no rc marker"; fail=1; }
+[ "$(grep -c run "$TMP/e-record")" = 1 ] || { echo "FAIL (#642): bootstrap ran $(grep -c run "$TMP/e-record") times"; fail=1; }
+again="$(fire PostToolUseFailure)"
+[ -z "$again" ] || { echo "FAIL (#639): a failure re-primed an already bootstrapped tree: $again"; fail=1; }
+
 if [ "$fail" = 0 ]; then
   echo "worktree-bootstrap: all cases passed"
 fi
