@@ -455,6 +455,8 @@ describe("pr_auto_merge", () => {
     autoMerge?: { enabledAt: string; mergeMethod: string } | null;
     mergeStateStatus?: string;
     mutationError?: string;
+    /** Rejects every enable call, with or without a method. */
+    enableError?: string;
     /** Outcome of the enqueuePullRequest mutation; default: the branch has no queue. */
     enqueue?: "ok" | "error";
     onEnqueue?: () => void;
@@ -480,6 +482,9 @@ describe("pr_auto_merge", () => {
         };
         if (parsed.query.includes("enablePullRequestAutoMerge")) {
           opts.onMutation?.(parsed.variables, parsed.query);
+          if (opts.enableError) {
+            return makeResponse({ status: 200, body: { errors: [{ message: opts.enableError }] } });
+          }
           if (opts.mutationError && "method" in parsed.variables) {
             return makeResponse({ status: 200, body: { errors: [{ message: opts.mutationError }] } });
           }
@@ -617,6 +622,49 @@ describe("pr_auto_merge", () => {
     expect(body.in_merge_queue).toBe(false);
     expect(body._warnings[0]).toMatch(/CLEAN/);
     expect(body._warnings[0]).toMatch(/enqueue failed: .*merge queue/);
+  });
+
+  it("reports a CLEAN PR GitHub refuses to arm, rather than erroring (#664)", async () => {
+    fetchMock.mockImplementation(
+      respond({
+        enableError: "Pull request Pull request is in clean status",
+        mergeStateStatus: "CLEAN",
+        autoMerge: null,
+      }),
+    );
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "squash" });
+
+    expect(res.isError).toBeFalsy();
+    const body = JSON.parse(res.content[0].text);
+    expect(body.armed).toBe(false);
+    expect(body.method).toBeNull();
+    expect(body._warnings[0]).toMatch(/CLEAN.*enqueue failed.*pr_merge/);
+  });
+
+  it("enqueues a CLEAN PR GitHub refuses to arm on a merge-queue branch (#664)", async () => {
+    fetchMock.mockImplementation(
+      respond({
+        enableError: "Pull request Pull request is in clean status",
+        mergeStateStatus: "CLEAN",
+        enqueue: "ok",
+      }),
+    );
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "squash" });
+
+    const body = JSON.parse(res.content[0].text);
+    expect(body.armed).toBe(true);
+    expect(body.in_merge_queue).toBe(true);
+  });
+
+  it("still surfaces any other refusal to arm as an error", async () => {
+    fetchMock.mockImplementation(respond({ enableError: "Pull request is in unstable status" }));
+    const handler = await getPrHandler("pr_auto_merge");
+    const res = await handler({ repo: "octo/repo", number: 42, method: "squash" });
+
+    expect(res.isError).toBeTruthy();
+    expect(res.content[0].text).toMatch(/unstable status/);
   });
 
   it("does not try to enqueue while checks are still running", async () => {
