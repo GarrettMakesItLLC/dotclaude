@@ -74,6 +74,9 @@
 # name-extractor emitted) is redacted too, except a JOSE header: it is identical
 # across every token signed with the same algorithm and holds no key material.
 #
+# A PascalCase name holding `Credential` among other words, mapped to a short
+# digit-free PascalCase identifier, is a model or type map, not a secret.
+#
 # Two non-live shapes are source, not secrets: an `EVENT_…`/`…_EVENT` constant
 # holding a camelCase event name, and a Sentry DSN for org 0, project 0.
 #
@@ -280,6 +283,20 @@ CAMEL_NAME = re.compile(r"[A-Za-z][a-z]+(?:[A-Z][a-z]+)+!?")
 TYPE_NAMES = {"Buffer", "Uint8Array", "String", "Number", "Boolean", "Date", "Object", "Secret"}
 
 
+def model_name_pair(name, v):
+    """`{ MemberCredential: 'PersonCredential' }`: a PascalCase type or model
+    name that merely contains the word, mapped to another one. Both sides must
+    be digit-free words and the name must carry no other secret word, so a
+    generated value, or a PascalCase password, is still flagged. A live value is
+    matched before this."""
+    return bool(
+        re.fullmatch(r"(?:[A-Z][a-z]+)*Credentials?(?:[A-Z][a-z]+)*", name)
+        and name not in ("Credential", "Credentials")
+        and not STRONG_NAME.search(re.sub("Credential", "", name))
+        and len(v) <= 40 and re.fullmatch(r"(?:[A-Z][a-z]+)+", v)
+    )
+
+
 def url_credential(v):
     """Whether a connection-URL value carries a credential: a password in the
     userinfo (unless a fixture host or a short lowercase test password), a long
@@ -329,6 +346,8 @@ def real_value(v, name="", quoted=None, code=False):
     if fixture_shaped(v) or path_shaped(v) or public_url(v):
         return False
     if not v.startswith("eyJ") and MEMBER_CHAIN.fullmatch(v):
+        return False
+    if model_name_pair(name, v):
         return False
     if code and (CAMEL_NAME.fullmatch(v) or v.rstrip("!") in TYPE_NAMES):
         return False
