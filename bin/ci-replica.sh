@@ -392,7 +392,10 @@ while IFS="	" read -r idx name; do
   # env -u for each unset, then KEY=VALUE for each set. `env` is what actually
   # removes a variable from the child: exporting an empty string is a different
   # thing and several checks cannot tell the difference.
-  envargs=()
+  # No display, as on a runner: a stuck WSLg session stops headless Chromium
+  # firing requestAnimationFrame, which fails a whole browser suite (#659). A
+  # job that needs one names it in `env`.
+  envargs=("-u" "DISPLAY" "-u" "WAYLAND_DISPLAY")
   while IFS= read -r k; do [ -n "$k" ] && envargs+=("-u" "$k"); done < "$d/unset"
   while IFS= read -r kv; do [ -n "$kv" ] && envargs+=("$kv"); done < "$d/env"
 
