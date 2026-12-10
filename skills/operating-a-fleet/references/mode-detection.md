@@ -112,6 +112,9 @@ detached refresh updates it for the next session, so nothing waits. Only a cold 
 `FLEET_MODE_STALE_MAX` (default 24 hours), pays the one bounded `gh api` call in the foreground — once per repo, not
 once per session.
 
+`status` answers from the cache only while it is younger than `FLEET_MODE_SOFT_TTL`, and otherwise
+re-probes in the foreground.
+
 ```bash
 bin/fleet-mode.sh status          # what this repo is in, human-readable, always prints
 bin/fleet-mode.sh --repo OWNER/NAME   # the same for a named repo, from any directory (the action defaults to status)
