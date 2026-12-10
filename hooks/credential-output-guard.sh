@@ -293,7 +293,7 @@ def model_name_pair(name, v):
         re.fullmatch(r"(?:[A-Z][a-z]+)*Credentials?(?:[A-Z][a-z]+)*", name)
         and name not in ("Credential", "Credentials")
         and not STRONG_NAME.search(re.sub("Credential", "", name))
-        and len(v) <= 40 and v[:1].isupper() and CAMEL_NAME.fullmatch(v)
+        and len(v) <= 40 and re.fullmatch(r"(?:[A-Z][a-z]+)+", v)
     )
 
 

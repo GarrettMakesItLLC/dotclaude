@@ -314,6 +314,7 @@ unset E2E_LIVE_TOKEN
 NAMES="const renames = { MemberCredential: 'PersonQualification' };"
 must_pass "PascalCase model rename map (#662)" "$NAMES"
 must_pass "PascalCase model rename map, quoted JSON (#662)" '{"CredentialType": "LicenseKind"}'
+must_pass "one-word model name (#662)" "spec({ schemaRenamed: { MemberCredential: 'Qualification' } }),"
 # ...but a generated value under the same key, a bare `Credential` key, a key
 # that names another secret, and a live value still redact.
 SECRETISH="Qz$(rep k 5)7Vw$(rep m 5)"
