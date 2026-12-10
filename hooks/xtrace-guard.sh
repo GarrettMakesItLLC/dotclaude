@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dotclaude xtrace-guard — PreToolUse hook (matcher: Bash). Refuses a command
-# that starts a shell with tracing on while BASH_ENV is still set.
+# that starts a shell with tracing on while it would read a startup file.
 #
 # A non-interactive bash sources $BASH_ENV before it runs anything. When that
 # file loads credentials, `-x`/`-o xtrace` echoes every assignment and
@@ -12,6 +12,10 @@
 # xtrace or verbose, also inside `-c`, `eval`, `$(…)`, backticks and a heredoc
 # fed to a shell.
 #
+# A login or interactive shell (-l, --login, -i, `exec -l`) reads profile and rc
+# files, which tracing echoes the same way. Traced, it is BLOCKED with or without
+# BASH_ENV unless it is bash, outside posix mode, with --noprofile --norc.
+#
 # ALLOWED: the same with BASH_ENV removed first — `env -u BASH_ENV bash -x …`,
 # `env -i`, `BASH_ENV= bash -x …`, or an earlier `unset BASH_ENV` in the same
 # shell. Also `set -x` inside an already running shell, a script's own `-x`
@@ -19,7 +23,8 @@
 #
 # Fail-open on input it cannot parse. KNOWN GAPS: a shebang or script that turns
 # tracing on itself, a shell named by an arbitrary variable, `export SHELLOPTS`
-# after `set -x`, and wrappers not listed in WRAPPERS.
+# after `set -x`, wrappers not listed in WRAPPERS, and the logout file a traced
+# login shell reads on `exit`.
 set -uo pipefail
 
 command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude xtrace-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude xtrace-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
@@ -222,6 +227,12 @@ def assign(name, value, local):
         local["shellopts"] = "SHELLOPTS=" + value
 
 
+def keep(state, local):
+    for key in ("bash_env", "shellopts"):
+        if key in local:
+            state[key] = local[key]
+
+
 def command(words, stdin, state, depth):
     words = list(words)
     local = dict(state)
@@ -234,7 +245,7 @@ def command(words, stdin, state, depth):
         words.pop(0)
     if not words:
         # Assignments alone change the running shell's own variables.
-        state["bash_env"] = local["bash_env"]
+        keep(state, local)
         return blocked(local)
 
     while words:
@@ -265,6 +276,8 @@ def command(words, stdin, state, depth):
                 break
             elif w.startswith("-") and w != "-":
                 words.pop(0)
+                if name == "exec" and w not in takes_value and "l" in w:
+                    local["login"] = True
                 if w in takes_value and words:
                     value = words.pop(0)
                     if name == "env" and w in ("-u", "--unset") and value == "BASH_ENV":
@@ -294,7 +307,7 @@ def command(words, stdin, state, depth):
             m = ASSIGN.match(a)
             if m:
                 assign(m.group(1), m.group(2), local)
-        state["bash_env"] = local["bash_env"]
+        keep(state, local)
     elif name == "eval":
         return blocked(local) or run_text(" ".join(args), local, depth)
     elif name in SHELLS or words[0] in SHELL_VARS:
@@ -305,6 +318,8 @@ def command(words, stdin, state, depth):
 def shell(words, stdin, local, depth):
     args, k = words[1:], 0
     traced, runs_string = None, False
+    login, interactive = local.pop("login", False), False
+    noprofile = norc = posix = False
     while k < len(args):
         a = args[k]
         if a in ("--", "-"):
@@ -313,6 +328,10 @@ def shell(words, stdin, local, depth):
         if a.startswith("--"):
             if a == "--verbose":
                 traced = a
+            login = login or a == "--login"
+            noprofile = noprofile or a == "--noprofile"
+            norc = norc or a == "--norc"
+            posix = posix or a == "--posix"
             k += 2 if a in ("--rcfile", "--init-file") else 1
             continue
         if len(a) < 2 or a[0] not in "-+":
@@ -320,16 +339,29 @@ def shell(words, stdin, local, depth):
         on, letters = a[0] == "-", a[1:]
         if on and ("x" in letters or "v" in letters):
             traced = a
-        if on and "c" in letters:
-            runs_string = True
+        if on:
+            runs_string = runs_string or "c" in letters
+            login = login or "l" in letters
+            interactive = interactive or "i" in letters
         k += 1
         for letter in letters:
             if letter in "oO" and k < len(args):
                 if on and letter == "o" and args[k] in ("xtrace", "verbose"):
                     traced = "-o " + args[k]
+                posix = posix or (on and letter == "o" and args[k] == "posix")
                 k += 1
+    # Only bash outside posix mode has switches that skip every startup file.
+    bashlike = words[0] in SHELL_VARS or words[0].split("/")[-1] in ("bash", "rbash")
+    skips = bashlike and not posix and noprofile and norc
+    reads_startup = (login or interactive) and not skips
+    how = traced or local.get("shellopts")
+    if how and reads_startup:
+        kind = "login" if login else "interactive"
+        return ("`%s %s` as a %s shell" % (words[0], how, kind), True)
     if traced and local["bash_env"]:
-        return "`%s %s`" % (words[0], traced)
+        return ("`%s %s`" % (words[0], traced), False)
+    if reads_startup:
+        local["bash_env"] = True  # a startup file may set it again
     hit = blocked(local)
     if hit:
         return hit
@@ -346,7 +378,7 @@ def shell(words, stdin, local, depth):
 
 def blocked(local):
     if local.get("shellopts") and local["bash_env"]:
-        return "`%s`" % local["shellopts"]
+        return ("`%s`" % local["shellopts"], False)
     return None
 
 
@@ -361,13 +393,22 @@ except Exception:
 
 if not hit:
     sys.exit(0)
-print(
-    f"⛔ dotclaude xtrace-guard: {hit} starts a traced shell while BASH_ENV is set.\n"
-    "The new shell sources $BASH_ENV first, and tracing prints what it loads, credentials\n"
-    "included, into the transcript.\n"
-    "Fix: remove BASH_ENV for the traced shell —\n"
-    "    env -u BASH_ENV bash -x script.sh",
-    file=sys.stderr,
-)
+what, startup = hit
+if startup:
+    why = (
+        f"{what} is traced and reads profile or rc files.\n"
+        "Tracing prints what they load, credentials included, into the transcript.\n"
+        "Fix: skip the startup files (long options go first) —\n"
+        "    env -u BASH_ENV bash --noprofile --norc -lx script.sh"
+    )
+else:
+    why = (
+        f"{what} starts a traced shell while BASH_ENV is set.\n"
+        "The new shell sources $BASH_ENV first, and tracing prints what it loads, credentials\n"
+        "included, into the transcript.\n"
+        "Fix: remove BASH_ENV for the traced shell —\n"
+        "    env -u BASH_ENV bash -x script.sh"
+    )
+print("⛔ dotclaude xtrace-guard: " + why, file=sys.stderr)
 sys.exit(2)
 PYEOF

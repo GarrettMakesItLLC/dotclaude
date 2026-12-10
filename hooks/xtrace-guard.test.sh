@@ -10,22 +10,23 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="$HERE/xtrace-guard.sh"
 fail=0
 
-# check <expected rc> <command>
+# check <expected rc> <command> [safe form the block message must name]
 check() {
-  local want="$1" cmd="$2" json rc err
+  local want="$1" cmd="$2" form="${3:-env -u BASH_ENV bash -x}" json rc err
   json="$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$cmd")"
   err="$(printf '%s' "$json" | "$GUARD" 2>&1 >/dev/null)"; rc=$?
   if [ "$rc" != "$want" ]; then
     echo "FAIL: want $want got $rc for: $cmd"; fail=1
   elif [ "$want" = 2 ]; then
     case "$err" in
-      *'env -u BASH_ENV bash -x'*) ;;
+      *"$form"*) ;;
       *) echo "FAIL: block message does not name the safe form for: $cmd"; fail=1 ;;
     esac
   fi
 }
 block() { check 2 "$1"; }
 allow() { check 0 "$1"; }
+block_startup() { check 2 "$1" 'env -u BASH_ENV bash --noprofile --norc -lx'; }
 
 # --- shell flags ------------------------------------------------------------
 block 'bash -x script.sh'
@@ -117,6 +118,47 @@ block '(unset BASH_ENV); bash -x script.sh'
 block 'BASH_ENV=/some/file bash -x script.sh'
 block 'env -u BASH_ENV BASH_ENV=/some/file bash -x script.sh'
 block 'env -u BASH_ENV echo "$(bash -x script.sh)"'
+
+# --- login and interactive shells --------------------------------------------
+block_startup 'bash -lx script.sh'
+block_startup 'bash -ix script.sh'
+block_startup 'bash -lv script.sh'
+block_startup 'bash -x -l script.sh'
+block_startup 'bash --login -x script.sh'
+block_startup 'bash --login -o xtrace script.sh'
+block_startup 'bash -i -o verbose'
+block_startup 'env -u BASH_ENV bash -lx script.sh'
+block_startup 'env -u BASH_ENV bash -ix script.sh'
+block_startup 'env -u BASH_ENV bash -lv script.sh'
+block_startup 'env -u BASH_ENV bash --login -x script.sh'
+block_startup 'env -i bash -lx script.sh'
+block_startup 'BASH_ENV= bash -ixc true'
+block_startup 'unset BASH_ENV; bash -lx script.sh'
+block_startup 'env -u BASH_ENV sh -lx script.sh'
+block_startup 'env -u BASH_ENV sh --noprofile --norc -lx script.sh'
+block_startup 'env -u BASH_ENV bash --norc -lx script.sh'
+block_startup 'env -u BASH_ENV bash --noprofile -ix script.sh'
+block_startup 'env -u BASH_ENV bash --noprofile --norc --posix -ix'
+block_startup 'env -u BASH_ENV bash --noprofile --norc -o posix -ix'
+block_startup 'env -u BASH_ENV SHELLOPTS=xtrace bash -l script.sh'
+block_startup 'unset BASH_ENV; export SHELLOPTS=xtrace; bash -l script.sh'
+block_startup 'exec -l bash -x script.sh'
+block_startup 'env -u BASH_ENV timeout 5 bash -lx script.sh'
+# a startup file may set BASH_ENV again for the shells inside
+block 'env -u BASH_ENV bash -lc "bash -x script.sh"'
+
+allow 'env -u BASH_ENV bash --noprofile --norc -lx script.sh'
+allow 'env -u BASH_ENV bash --noprofile --norc -ix script.sh'
+allow 'env -u BASH_ENV bash --noprofile --norc --login -o xtrace script.sh'
+allow 'env -u BASH_ENV bash --noprofile --norc -lc "bash -x script.sh"'
+block 'bash --noprofile --norc -lx script.sh'
+allow 'bash -l script.sh'
+allow 'bash -lc "make test"'
+allow 'bash -ic "echo hi"'
+allow 'bash -lc "set -x; make"'
+allow 'bash --login script.sh -x'
+allow 'env -u BASH_ENV bash -x script.sh -l'
+allow 'exec -l bash script.sh'
 
 # --- ordinary commands -------------------------------------------------------
 allow 'git clean -x'
