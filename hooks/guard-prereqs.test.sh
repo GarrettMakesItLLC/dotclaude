@@ -61,6 +61,7 @@ worktree-guard|python3|Edit|file_path|/tmp/x.ts
 claim-guard|python3|Edit|file_path|/tmp/x.ts
 migration-guard|python3|Edit|file_path|/tmp/prisma/migrations/1_x/migration.sql
 credential-output-guard|python3|Bash|command|echo hi
+xtrace-guard|python3|Bash|command|bash -x s.sh
 CASES
 
 [ "$fail" = 0 ] && echo "guard-prereqs: all cases passed"

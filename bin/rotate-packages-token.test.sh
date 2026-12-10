@@ -4,6 +4,7 @@
 # Railway, Vercel or GitHub — and never handles a real secret.
 #   bash bin/rotate-packages-token.test.sh
 set -uo pipefail
+unset BASH_ENV # it would override the variables set below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/rotate-packages-token.sh"

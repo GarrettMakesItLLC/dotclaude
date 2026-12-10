@@ -7,6 +7,7 @@
 # string in this file is a usable (or scanner-tripping) secret.
 #   bash hooks/credential-output-guard.test.sh
 set -uo pipefail
+unset BASH_ENV # it would override the variables set below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="$HERE/credential-output-guard.sh"

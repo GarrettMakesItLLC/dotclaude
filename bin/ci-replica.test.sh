@@ -5,6 +5,7 @@
 # written per job, and a malformed manifest refused rather than half-run.
 #   bash bin/ci-replica.test.sh
 set -uo pipefail
+unset BASH_ENV # it would override the variables set below
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CIR="$HERE/ci-replica.sh"
