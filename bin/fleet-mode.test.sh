@@ -379,6 +379,9 @@ runs = [run(1, "failure", 3, 60, "schedule"), run(2, "failure", 130, 120, "pull_
         run(3, "success", 130, 130, "pull_request")]
 runs += [run(10 + i, "success", 200, 900 + i * 60, "push") for i in range(10)]
 json.dump({"workflow_runs": runs}, open(os.path.join(tmp, "onset.json"), "w"))
+# Recovery: one gating run has started since the refusals, and succeeded.
+json.dump({"workflow_runs": [run(30, "success", 20, 30, "push")] + runs},
+          open(os.path.join(tmp, "recovered.json"), "w"))
 for kind, message in (("billing", "The job was not started because recent account payments have failed or your spending limit needs to be increased."),
                       ("defect", "Process completed with exit code 1.")):
     d = os.path.join(tmp, "api-" + kind)
@@ -396,6 +399,8 @@ want "onset billing" "for billing" "$out"
 want "onset billing" "declare it on the coordination issue" "$out"
 out="$(FLEET_MODE_API_DIR="$TMP/api-defect" run_probe onset --json)"
 want "a zero-step failure that is not billing" '"ci": "healthy"' "$out"
+out="$(FLEET_MODE_API_DIR="$TMP/api-billing" run_probe recovered --json)"
+want "one gating success after the refusal clears it" '"ci": "healthy"' "$out"
 
 if [ "$fail" = 0 ]; then
   echo "fleet-mode: all cases passed"

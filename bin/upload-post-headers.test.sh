@@ -22,6 +22,7 @@ want "ops.env, headless" '{"Authorization":"ApiKey from-ops"}' "$("$CLI")"
 echo 'UPLOAD_POST_API_KEY="from.secrets"' >"$TMP/.config/secrets/upload-post.env"
 want "secrets file first" '{"Authorization":"ApiKey from.secrets"}' "$("$CLI")"
 want "environment first" '{"Authorization":"ApiKey from-env"}' "$(UPLOAD_POST_API_KEY=from-env "$CLI")"
+want "base64url JWT" '{"Authorization":"ApiKey aa_b.cc-d.e_f"}' "$(UPLOAD_POST_API_KEY=aa_b.cc-d.e_f "$CLI")"
 out="$(UPLOAD_POST_API_KEY='a"b' "$CLI" 2>/dev/null)"; rc=$?
 [ "$rc" = 1 ] && [ -z "$out" ] || { echo "FAIL (unsafe key): rc=$rc"; fail=1; }
 

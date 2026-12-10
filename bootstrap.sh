@@ -399,9 +399,15 @@ if command -v claude >/dev/null 2>&1; then
     echo "  already registered: upload-post"
   else
     claude mcp remove --scope user upload-post >/dev/null 2>&1 || true
-    claude mcp add-json --scope user upload-post \
-      "{\"type\":\"http\",\"url\":\"https://mcp.upload-post.com/mcp\",\"headersHelper\":\"$REPO_DIR/bin/upload-post-headers.sh\"}"
-    echo "  registered: upload-post (user scope)"
+    if claude mcp add-json --scope user upload-post \
+      "{\"type\":\"http\",\"url\":\"https://mcp.upload-post.com/mcp\",\"headersHelper\":\"$REPO_DIR/bin/upload-post-headers.sh\"}"; then
+      echo "  registered: upload-post (user scope)"
+    else
+      # Never leave the machine without the server the remove above took away.
+      claude mcp add --scope user --transport http upload-post https://mcp.upload-post.com/mcp \
+        --header 'Authorization: ApiKey ${UPLOAD_POST_API_KEY}' || true
+      echo "  WARNING: could not register the headers helper; registered the static header instead" >&2
+    fi
   fi
   if ! "$REPO_DIR/bin/upload-post-headers.sh" >/dev/null 2>&1; then
     echo "  NOTE: no UPLOAD_POST_API_KEY found — see integrations.md" >&2

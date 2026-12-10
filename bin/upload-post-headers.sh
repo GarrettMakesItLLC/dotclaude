@@ -19,7 +19,7 @@ for f in "$HOME"/.config/secrets/*.env "$HOME"/.musclebuddy/ops.env; do
 done
 
 case "$key" in
-  '' | *[!A-Za-z0-9._~+/=-]*)
+  '' | *[!A-Za-z0-9._~+/=_-]*)
     echo "upload-post-headers: no usable UPLOAD_POST_API_KEY in the environment, ~/.config/secrets/*.env or ~/.musclebuddy/ops.env" >&2
     exit 1
     ;;

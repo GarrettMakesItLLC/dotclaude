@@ -22,10 +22,10 @@
 #      and can hit only the late jobs of one run. Where no annotation can be
 #      read, the shape stands in: runs that conclude `failure` seconds after
 #      starting, across more than one workflow, with nothing recent executing.
-#   2. HAS DEGRADED MODE BEEN AUTHORIZED? Not observable at all. Entering
-#      degraded mode lifts branch protection, which the skill makes explicitly
-#      the owner's call, in writing. So it IS declared: `.claude/fleet-mode.json`
-#      in the repo, committed, which makes it remote state the whole fleet reads
+#   2. IS THE REPO IN DEGRADED MODE? Not observable at all. It is standing owner
+#      policy, and the agent that sees the refusal declares it. So it IS
+#      declared: `.claude/fleet-mode.json` in the repo, committed, which makes it
+#      remote state the whole fleet reads
 #      the same way — consistent with the skill's "coordination lives on the
 #      remote", unlike a gitignored dotfile on one box.
 #
@@ -222,12 +222,16 @@ if not runs:
         emit("unknown", "workflows are declared but no run has ever been recorded")
     emit("absent", "this repo declares no workflows and has no Actions runs")
 
+# Only the events that GATE A MERGE say whether CI can be the gate.
+GATING_EVENTS = {"push", "pull_request", "merge_group", "workflow_dispatch"}
+
 # The refusal in its own words. Reads at most three failed runs from the newest
-# eight, of any event, that fewer than five successes have followed, within one
-# probe timeout overall. FLEET_MODE_API_DIR substitutes fixture files for the
-# API; a fixture run list without it reads no annotations.
+# eight, of any event, and none that started before a gating run which then
+# succeeded: that success is the recovery. The whole probe shares one timeout.
+# FLEET_MODE_API_DIR substitutes fixture files for the API; a fixture run list
+# without it reads no annotations.
 BILLING = re.compile(r"recent account payments have failed|spending limit needs to be increased", re.I)
-deadline = time.time() + float(os.environ.get("FLEET_TIMEOUT") or 8)
+deadline = float(os.environ.get("FLEET_STARTED") or time.time()) + float(os.environ.get("FLEET_TIMEOUT") or 8)
 
 def api(path):
     fixtures = os.environ.get("FLEET_MODE_API_DIR")
@@ -248,14 +252,13 @@ def billing_refusal():
     done = [r for r in runs if r.get("status") == "completed"
             and r.get("conclusion") not in ("skipped", "cancelled")]
     done.sort(key=lambda r: ts(r.get("run_started_at") or r.get("created_at")) or 0, reverse=True)
-    successes, looked = 0, 0
+    looked = 0
     for r in done[:8]:
-        if r.get("conclusion") == "success":
-            successes += 1
-            continue
+        if r.get("conclusion") == "success" and r.get("event") in GATING_EVENTS:
+            return None
         if r.get("conclusion") != "failure" or not r.get("id"):
             continue
-        if successes >= 5 or looked >= 3:
+        if looked >= 3:
             return None
         looked += 1
         jobs = (api("actions/runs/%s/jobs?per_page=100" % r["id"]) or {}).get("jobs") or []
@@ -276,11 +279,9 @@ if refusal:
          "with a payments or spending-limit failure",
          "run %s (%s), job %s" % (r["id"], r.get("name") or "?", job.get("name") or "?"))
 
-# Only the events that GATE A MERGE carry information about whether CI can be
-# the gate. `deployment_status`, `schedule`, `dynamic` and friends run on their
-# own cadence and conclude `skipped` constantly; counting them is how a feed
-# full of deploys hides a refusal (#381).
-GATING_EVENTS = {"push", "pull_request", "merge_group", "workflow_dispatch"}
+# `deployment_status`, `schedule`, `dynamic` and friends run on their own
+# cadence and conclude `skipped` constantly; counting them is how a feed full of
+# deploys hides a refusal (#381).
 gating = [r for r in runs if r.get("event") in GATING_EVENTS]
 # Fall back to the whole feed rather than answering "unknown" about a repo
 # whose CI genuinely only runs on a schedule — a worse answer than the one the
@@ -380,6 +381,8 @@ emit("unknown",
 probe() {
   local runs rc wf=0
   has_workflows && wf=1
+  local started
+  started="$(date +%s)"
   runs="$(fetch_runs)"; rc=$?
   if [ "$rc" -ne 0 ] || [ -z "$runs" ]; then
     local why="the Actions API could not be reached"
@@ -388,7 +391,7 @@ probe() {
       "$slug" "$why" "$(date +%s)"
     return 0
   fi
-  classify "$runs" "$wf"
+  FLEET_STARTED="$started" classify "$runs" "$wf"
 }
 
 write_cache() {

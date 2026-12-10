@@ -27,9 +27,10 @@ pulls reads the same one. What it must never be is the *only* source, which is t
 
 **The annotation decides first.** A job of a recent failed run that executed zero steps and is
 annotated "recent account payments have failed or your spending limit needs to be increased" is a
-refusal, however many other runs executed: a stop can begin mid-window, or reach only the late jobs of
-one run. The probe reads at most three failed runs among the newest eight, none that five successes
-have followed.
+refusal, however many earlier or concurrent runs executed: a stop can begin mid-window, or reach only
+the late jobs of one run. The probe reads at most three failed runs among the newest eight. The first
+gating run (push, pull request, merge group, manual) that starts after a refused one and succeeds
+clears it, which is how coming *out* of a billing stop is detected.
 
 Where no annotation is readable, the shape of the runs stands in. A billing stop does not look like a
 test failure. It is recorded in one of two shapes, and the probe reads both:
@@ -50,8 +51,8 @@ hold together, because each alone has an innocent explanation:
 3. and the **most recent** run is one of them — otherwise it is history, not the present.
 
 A repo with a single job that fails in two seconds therefore reads as normal, which is correct: that
-is a bug in the repo, not a refused runner. A repo whose newest run executed reads as healthy even
-with refusals behind it, which is how coming *out* of a billing stop is detected.
+is a bug in the repo, not a refused runner. By shape alone, a repo whose newest run executed reads as
+healthy even with refusals behind it.
 
 Self-hosted runners keep working through a billing stop, so a refused repo can still show one long
 job inside an otherwise-instant run. The refusal test runs first for exactly that reason.
