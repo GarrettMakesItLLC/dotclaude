@@ -332,6 +332,12 @@ run '{"version":1,"jobs":[
 grep -qE 'PASS +after' <<<"$OUT" \
   && ok "the next job still runs after a stdin reader" || bad "stdin reader ate the job list: $OUT"
 
+echo "ci-replica: a job sees no display unless the manifest sets one"
+DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 run '{"version":1,"jobs":[{"name":"headless","commands":["test -z \"${DISPLAY-}${WAYLAND_DISPLAY-}\""]}]}'
+[ "$RC" = 0 ] && ok "the caller's display is not inherited" || bad "display leaked into the job: rc=$RC $OUT"
+DISPLAY=:0 run '{"version":1,"env":{"DISPLAY":":7"},"jobs":[{"name":"headed","commands":["test \"$DISPLAY\" = :7"]}]}'
+[ "$RC" = 0 ] && ok "a manifest's own DISPLAY reaches the job" || bad "manifest DISPLAY lost: rc=$RC $OUT"
+
 echo "ci-replica: the shipped example manifest is valid"
 EXAMPLE="$(cd "$HERE/.." && pwd)/skills/operating-a-fleet/references/ci-replica.example.json"
 if [ -f "$EXAMPLE" ]; then
