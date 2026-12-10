@@ -8,14 +8,18 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$HERE/link-doctor.sh"
-# The main checkout, which is what bootstrap targets even when this test runs from
-# a linked worktree — links built against the worktree would read as drift.
-REPO="$(dirname "$HERE")"
-if common="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
-  common="${common%/.git}"
-  [ -n "$common" ] && [ -f "$common/bootstrap.sh" ] && REPO="$common"
-fi
 fail=0
+
+# The doctor judges a copy of the tree under test, not a live checkout: a
+# checkout carries state this test did not set up (a stale mcp/github/dist), and
+# bootstrap.sh redirects a linked worktree to the main checkout's copy. The copy
+# is not a git repo and has no node_modules, so neither applies.
+REPO="$(mktemp -d)"
+trap 'rm -rf "$REPO"' EXIT
+(
+  cd "$HERE/.." \
+    && git ls-files -z -co --exclude-standard | xargs -0 cp -P --parents -t "$REPO"
+) || { echo "FAIL: could not copy the tree under test"; exit 1; }
 
 # Everything bootstrap links whole, read from bootstrap.sh itself — a hardcoded
 # copy here leaves the fixture reporting drift the moment a shared file or
@@ -25,7 +29,7 @@ shared_names() {
     "$REPO/bootstrap.sh" | sed -n 's/^[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 
-# A fake HOME whose ~/.claude is linked to the real repo, minus whatever the
+# A fake HOME whose ~/.claude is linked to the fixture repo, minus whatever the
 # caller asks to leave unlinked.
 make_home() {
   local skip="${1:-}" h name
@@ -67,6 +71,16 @@ grep -q '"hookEventName": "SessionStart"' <<<"$out" \
 grep -q '✓' <<<"$out" \
   && { echo "FAIL: healthy links should not appear in the drift report"; fail=1; }
 rm -rf "$h"
+
+# --- stale MCP build: reported ---
+h="$(make_home)"
+mkdir -p "$REPO/mcp/github/node_modules" "$REPO/mcp/github/dist"
+touch -d '2000-01-01' "$REPO/mcp/github/dist/index.js"
+out="$(run "$h")"; code=$?
+[ "$code" = 0 ] || { echo "FAIL: must exit 0 on a stale build, got $code"; fail=1; }
+grep -q 'mcp/github/dist' <<<"$out" \
+  || { echo "FAIL: a stale mcp/github build should be reported, got: $out"; fail=1; }
+rm -rf "$h" "$REPO/mcp/github/node_modules" "$REPO/mcp/github/dist"
 
 # --- no repo reachable: silent, exit 0 (never blocks a session start) ---
 h="$(mktemp -d)"
