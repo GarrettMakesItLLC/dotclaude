@@ -575,8 +575,13 @@ wait_lock() {
 #
 # So the sha is read either side of the command and the verdict is left in the
 # worktree's own admin directory, where `bin/git-push.sh` reads it immediately
-# before pushing. A run whose HEAD did not move CLEARS the marker, which is what
+# before pushing. A run whose HEAD did not move strikes what it re-verified, which
 # keeps this self-healing: re-running the check is both the fix and the proof.
+#
+# Only a re-run retires a check, never some other wrapped command: a one-file
+# lint would otherwise lift the refusal on behalf of a lane nobody re-ran. So the
+# marker carries the commands that drifted. Each is retired by itself, or, for a
+# `turbo run`, by passing `turbo run`s that together cover its scope.
 #
 # Best-effort throughout. Outside a git repo, or with an unreadable admin dir,
 # there is nothing to record and the check simply does not exist for that run.
@@ -594,31 +599,112 @@ stale_marker_path() {
 
 head_sha() { git rev-parse HEAD 2>/dev/null || true; }
 
-record_head_drift() {
-  local before="$1" after="$2" marker recorded
+# Print `<task> <filters>` for each unit of a `turbo run`, or fail for a command
+# whose scope cannot be read off its arguments.
+turbo_units() {
+  local filters=() tasks=() f joined
+  case "${1:-}" in npx | pnpm | yarn) shift ;; esac
+  [ "${1:-}" = turbo ] && [ "${2:-}" = run ] || return 1
   shift 2
-  marker="$(stale_marker_path)" || return 0
-  if [ -z "$before" ] || [ -z "$after" ] || [ "$before" = "$after" ]; then
-    # Clearing the marker is the claim "the check has been re-run against a
-    # tree that held still" — and that is only true of the SAME check. Any
-    # wrapped command clearing it meant a `lint:paths -- one-file`, or
-    # setup-worktree's own wrapped `cp`, lifted bin/git-push.sh's refusal on
-    # behalf of a four-minute lane nobody re-ran (#7454i). So the marker
-    # carries the argv that set it, and only that argv retires it. A marker
-    # with no command recorded is an older one; clearing it is the safe
-    # fallback, since the alternative is a refusal nothing can lift.
-    if [ -f "$marker" ]; then
-      recorded="$(sed -n 3p "$marker" 2>/dev/null || true)"
-      if [ -n "$recorded" ] && [ "$recorded" != "$*" ]; then return 0; fi
-    fi
-    rm -f "$marker" 2>/dev/null || true
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --filter=* | -F=*) filters+=("${1#*=}") ;;
+      --filter | -F) [ $# -gt 1 ] || return 1; shift; filters+=("$1") ;;
+      --concurrency) [ $# -gt 1 ] || return 1; shift ;;
+      --concurrency=* | --continue | --continue=* | --force | --no-cache) ;;
+      --output-logs=* | --log-order=* | --log-prefix=* | --ui=* | --color | --no-color | --summarize) ;;
+      # Any other flag may narrow what ran (--affected, --dry, -- <paths>).
+      -* | *'#'*) return 1 ;;
+      *) tasks+=("$1") ;;
+    esac
+    shift
+  done
+  [ "${#tasks[@]}" -gt 0 ] || return 1
+  for f in ${filters[@]+"${filters[@]}"}; do
+    case "$f" in '' | *'!'* | *'['* | *'...'* | *'^'* | *' '* | *,*) return 1 ;; esac
+  done
+  joined="$(printf '%s\n' ${filters[@]+"${filters[@]}"} | sort -u | paste -sd, -)"
+  for f in ${tasks[@]+"${tasks[@]}"}; do printf '%s %s\n' "$f" "${joined:--}"; done
+}
+
+# Whether the `done` lines on stdin cover every unit of the owed command $1. An
+# unfiltered run covers any filter; filtered runs add up to a filtered command,
+# never to an unfiltered one.
+turbo_covered() {
+  local words=() names=() units task filters runs have f
+  read -ra words <<<"$1"
+  units="$(turbo_units ${words[@]+"${words[@]}"})" || return 1
+  runs="$(cat)"
+  while read -r task filters; do
+    have="$(awk -v t="$task" '$3 == t { print $4 }' <<<"$runs" | tr ',' '\n')"
+    grep -qx -- - <<<"$have" && continue
+    [ "$filters" != - ] || return 1
+    read -ra names <<<"${filters//,/ }"
+    for f in ${names[@]+"${names[@]}"}; do
+      grep -qxF -- "$f" <<<"$have" || return 1
+    done
+  done <<<"$units"
+}
+
+# The commands the marker at $1 still owes, one per line.
+owed_commands() {
+  [ -f "$1" ] || return 0
+  if grep -q '^need ' "$1"; then sed -n 's/^need //p' "$1"; else sed -n 3p "$1"; fi
+}
+
+# HEAD moved: owe $4 as well as whatever was already owed.
+# <marker> <before> <after> <command>
+write_drift_marker() {
+  local owed
+  owed="$({ owed_commands "$1"; printf '%s\n' "$4"; } | awk 'NF && !seen[$0]++')"
+  {
+    printf '%s\n%s\n%s\n' "$2" "$3" "$4"
+    printf 'need %s\n' "${owed//$'\n'/$'\n'need }"
+  } >"$1" 2>/dev/null || true
+}
+
+# HEAD held: strike what this run re-verified, and remove the marker once nothing
+# is owed. The identical command retires itself; a passing `turbo run` from the
+# repository root also counts toward the scope of other turbo commands.
+# <marker> <head> <exit status> <command...>
+settle_drift_marker() {
+  local marker="$1" head="$2" status="$3" ran runs units task filters owed open=""
+  shift 3
+  [ -f "$marker" ] || return 0
+  ran="$(printf '%s' "$*" | tr '\n' ' ')"
+  runs="$(grep "^done $head " "$marker" || true)"
+  if [ "$status" -eq 0 ] && [ "$(pwd -P)" = "$(git rev-parse --show-toplevel 2>/dev/null)" ] &&
+    units="$(turbo_units "$@")"; then
+    while read -r task filters; do
+      runs="$runs"$'\n'"done $head $task $filters"
+    done <<<"$units"
+  fi
+  while IFS= read -r owed; do
+    [ -n "$owed" ] && [ "$owed" != "$ran" ] || continue
+    turbo_covered "$owed" <<<"$runs" || open="$open$owed"$'\n'
+  done <<<"$(owed_commands "$marker")"
+  if [ -z "$open" ]; then
+    rm -f "$marker"
     return 0
   fi
   {
-    printf '%s\n' "$before"
-    printf '%s\n' "$after"
-    printf '%s\n' "$*"
-  } > "$marker" 2>/dev/null || return 0
+    sed -n 1,2p "$marker"
+    printf '%s' "$open" | head -n 1
+    printf '%s' "$open" | awk '{ print "need " $0 }'
+    awk 'NF' <<<"$runs"
+  } >"$marker.tmp" 2>/dev/null && mv -f "$marker.tmp" "$marker"
+}
+
+record_head_drift() {
+  local before="$1" after="$2" status="$3" marker
+  shift 3
+  marker="$(stale_marker_path)" || return 0
+  if [ -z "$before" ] || [ -z "$after" ] || [ "$before" = "$after" ]; then
+    settle_drift_marker "$marker" "$after" "$status" "$@"
+    return 0
+  fi
+  write_drift_marker "$marker" "$before" "$after" "$(printf '%s' "$*" | tr '\n' ' ')"
+  [ -f "$marker" ] || return 0
   echo "⚠ with-check-lock: HEAD moved while this ran — ${before:0:12} → ${after:0:12}." >&2
   echo "  Whatever this check reported describes a tree that no longer exists. Another session" >&2
   echo "  committed on this branch in this worktree (MuscleBuddy#7227). bin/git-push.sh will refuse until" >&2
@@ -654,7 +740,7 @@ run_command() {
 
   head_after="$(head_sha)"
   if [ -n "$record_drift" ]; then
-    record_head_drift "$head_before" "$head_after" "$*"
+    record_head_drift "$head_before" "$head_after" "$status" "$@" || true
   fi
 
   exit "$status"
