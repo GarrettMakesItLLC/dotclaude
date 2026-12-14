@@ -126,7 +126,7 @@ fi
 # with-check-lock.sh leaves `<git-dir>/<prefix>-verification-stale` when HEAD moved
 # while a wrapped check ran: that check described a tree that no longer exists, so
 # nothing it reported may authorize a push. The marker holds the SHA before, the
-# SHA after and the wrapped argv; re-running that argv against a still tree clears
+# SHA after and the wrapped argv; a still-tree re-run of what it owes clears
 # it. The prefix is `.claude/repo.json`'s envPrefix, lowercased, as with-check-lock.sh
 # derives it; none means a bare `verification-stale`. A deletion pushes no tree.
 if [ "$skip_reason" != 'a deletion' ]; then

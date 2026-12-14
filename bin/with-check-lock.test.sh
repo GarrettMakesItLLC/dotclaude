@@ -95,6 +95,42 @@ rm -f move
 "$LOCK" sh -c "$check" >/dev/null 2>&1
 [ ! -f "$marker" ] && ok "the same check re-run against a still tree clears it" || bad "marker survived the re-run"
 
+echo "with-check-lock: passing turbo runs that together cover a drifted command retire it"
+mkdir -p "$TMP/turbo-bin"
+printf '#!/bin/sh\nexit "${TURBO_STATUS:-0}"\n' >"$TMP/turbo-bin/npx"
+chmod +x "$TMP/turbo-bin/npx"
+combined='npx turbo run test:unit test:root --concurrency=1 --continue'
+owe() { printf 'a\nb\n%s\nneed %s\n' "$1" "$1" >"$marker"; }
+turbo() { PATH="$TMP/turbo-bin:$PATH" "$LOCK" npx turbo run "$@" >/dev/null 2>&1 || true; }
+owe "$combined"; turbo test:root
+[ -f "$marker" ] && ok "one task of two is not enough" || bad "cleared by half the tasks"
+turbo test:unit
+[ ! -f "$marker" ] && ok "the other task completes it" || bad "marker survived both tasks"
+for narrowed in '--filter=@acme/server' '--dry' '--affected' '-- src/a.test.ts'; do
+  owe "$combined"; turbo test:root
+  # shellcheck disable=SC2086 # the words are separate arguments
+  turbo test:unit $narrowed
+  [ -f "$marker" ] && ok "a narrowed run ($narrowed) does not cover it" || bad "cleared by $narrowed"
+done
+owe "$combined"; turbo test:root; TURBO_STATUS=1 turbo test:unit
+[ -f "$marker" ] && ok "a failing run does not cover it" || bad "cleared by a failing run"
+owe 'npx turbo run test --filter=web --filter=server'; turbo test --filter web
+[ -f "$marker" ] && ok "one filter of two is not enough" || bad "cleared by one filter"
+turbo test -F server
+[ ! -f "$marker" ] && ok "filtered runs add up to the filtered command" || bad "marker survived both filters"
+owe "$combined"; turbo test:root
+git commit -q --allow-empty -m later
+turbo test:unit
+[ -f "$marker" ] && ok "coverage from an earlier HEAD does not count" || bad "cleared across two HEADs"
+turbo test:root
+[ ! -f "$marker" ] && ok "and is rebuilt at the new one" || bad "marker survived at one HEAD"
+owe "$combined"
+touch move
+"$LOCK" sh -c "$check" >/dev/null 2>&1
+rm -f move
+grep -qxF "need $combined" "$marker" && ok "a later drift keeps the earlier command owed" || bad "earlier command dropped"
+rm -f "$marker"
+
 # ---------------------------------------------------------------------------
 # #452: cases ported from MuscleBuddy's deleted TypeScript suites
 # (check-lock-writer, check-slot-admission, check-slot-heap, check-slot-liveness).
