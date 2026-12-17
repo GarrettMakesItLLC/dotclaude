@@ -294,6 +294,26 @@ git -C "$K" config core.hooksPath /opt/hooks
 run "$K"
 [ "$(git -C "$K" config core.hooksPath)" = /opt/hooks ] && ok "a hooks directory outside the checkout is left alone" || bad "outside: $OUT"
 
+echo "setup-worktree: envFileSkipIf withholds a matching env file only"
+E="$TMP/skip"
+git init -q -b main "$E"
+mkdir -p "$E/.claude" "$E/apps/web" "$E/apps/server"
+cat >"$E/.claude/repo.json" <<'J'
+{ "worktree": { "strategy": "mirror",
+    "envFiles": ["apps/web/.env", "apps/server/.env"],
+    "envFileSkipIf": [
+      { "file": "apps/web/.env", "contains": "sandboxref" },
+      { "file": "apps/server/.env", "contains": "absent" }] } }
+J
+git -C "$E" add .claude && git -C "$E" commit -q -m init
+echo 'URL=https://sandboxref.example' >"$E/apps/web/.env"
+echo 'URL=sandboxref' >"$E/apps/server/.env"
+git -C "$E" worktree add -q "$E/.worktrees/a" -b a
+run "$E/.worktrees/a"
+[ ! -e "$E/.worktrees/a/apps/web/.env" ] && grep -q 'not copied: apps/web/.env' <<<"$OUT" \
+  && ok "the matching file is withheld and named" || bad "skip: rc=$RC $OUT"
+[ -f "$E/.worktrees/a/apps/server/.env" ] && ok "a file its entry does not match is copied" || bad "copy: rc=$RC $OUT"
+
 echo "setup-worktree: a repo with no manifest is refused"
 git init -q "$TMP/none"
 run "$TMP/none"

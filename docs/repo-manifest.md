@@ -52,6 +52,7 @@ in the environment overrides discovery (the self-tests use it).
 |---|---|---|
 | `strategy` | `install` \| `mirror` | `install`: run `install` in the worktree. `mirror`: no install; copy nested workspace deps from the main checkout and resolve the rest upward. Default `install`. |
 | `envFiles` | paths | Copied from the main checkout when absent. Never the root `.env`. |
+| `envFileSkipIf` | `[{ file, contains }]` | Do not copy `file` when the main checkout's copy holds the `contains` text (matched literally), e.g. a test-only backend ref that breaks native builds. |
 | `install` | command | `install` strategy; run under `with-check-lock.sh --writer`. Default `npm ci`. |
 | `requireScopes` | scopes | Package scopes that must exist in `node_modules` after install (an auth-gated scope npm can silently omit). |
 | `workspaceDirs` | dirs | Where workspace packages live. Default `["apps", "packages"]`. |
