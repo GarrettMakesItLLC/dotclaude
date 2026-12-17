@@ -23,6 +23,8 @@
 #   * No per-app env files (`worktree.envFiles`), copied from the main checkout
 #     when absent. The root `.env` is never in that list by convention: it can
 #     hold live database URLs, and an agent worktree should not inherit them.
+#     A `worktree.envFileSkipIf` entry `{ "file", "contains" }` withholds a file
+#     whose main-checkout copy holds that text.
 #   * No dependencies. Two strategies, per repo:
 #       install — run `worktree.install` in the worktree, under the check lock's
 #                 WRITER mode (an install rewrites what every concurrent check
@@ -137,6 +139,19 @@ run_steps() { # label, manifest key
   done < <(manifest_get "$key" || true)
 }
 
+# Whether an envFileSkipIf entry withholds this file: its `file` is $1 and the
+# main checkout's copy holds its `contains` text, matched literally.
+env_file_skipped() {
+  local rel="$1" entry file text
+  while IFS= read -r entry; do
+    IFS=$'\t' read -r file text < <(python3 -c 'import json,sys
+e = json.loads(sys.argv[1])
+print(e.get("file", ""), e.get("contains", ""), sep="\t")' "$entry") || continue
+    [ "$file" = "$rel" ] && [ -n "$text" ] && grep -qF -- "$text" "$main_tree/$rel" && return 0
+  done < <(manifest_get worktree.envFileSkipIf || true)
+  return 1
+}
+
 # ---------------------------------------------------------------------------
 # Fresh-worktree setup (skipped by --check)
 # ---------------------------------------------------------------------------
@@ -158,6 +173,10 @@ if ((check_only == 0)); then
   while IFS= read -r rel; do
     [ -n "$rel" ] || continue
     if [ -f "$main_tree/$rel" ] && [ ! -f "$target/$rel" ]; then
+      if env_file_skipped "$rel"; then
+        say "not copied: $rel (worktree.envFileSkipIf)"
+        continue
+      fi
       mkdir -p "$(dirname "$target/$rel")"
       cp "$main_tree/$rel" "$target/$rel"
       copied+=("$rel")
