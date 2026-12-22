@@ -3,14 +3,14 @@
 # path-scoped rules actually scoped. Run from a dotclaude checkout (or pass the
 # root as $1). Exits 1 listing every violation.
 #
-#   CLAUDE.md          <= CLAUDE_MAX_BYTES (19000) bytes and CLAUDE_MAX_LINES (150) lines
+#   CLAUDE.md          <= CLAUDE_MAX_BYTES (11000) bytes and CLAUDE_MAX_LINES (120) lines
 #   rules/*.md         each has a non-empty `paths:` frontmatter list, so none loads at launch
 #   rules/*.md, CLAUDE.md  no incident narration ("used to be", "once exhausted")
 set -uo pipefail
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-MAX_BYTES="${CLAUDE_MAX_BYTES:-19000}"
-MAX_LINES="${CLAUDE_MAX_LINES:-150}"
+MAX_BYTES="${CLAUDE_MAX_BYTES:-11000}"
+MAX_LINES="${CLAUDE_MAX_LINES:-120}"
 fail=0
 bad() { echo "✗ $*"; fail=1; }
 

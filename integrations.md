@@ -66,8 +66,10 @@ the reason each stays out is the rule for anything like it:
 | `github` | Its MCP routes writes through the deprecated GraphQL `projectCards` path that the vendored `github-rest` exists to avoid, and a second GitHub tool surface makes tool names ambiguous. One source per service. |
 | `code-simplifier` | The bundled `/simplify` command already does this. |
 | `claude-security` | The bundled `/security-review` already does this. |
+| `superpowers` | Its must-invoke-on-1%-chance injection and design-approval gates fight `CLAUDE.md` § Autonomy; current models plan, debug and verify without the process skills. |
+| `commit-commands`, `code-review` | Duplicate the harness's own commit/PR flow and bundled `/code-review`. |
 | `claude-md-management` | Overlapped by the `aligning-repo-config` skill, which knows this tiering model. |
-| `feature-dev` | Its workflow duplicates `superpowers` plus `finishing-work`, and competing process skills make the chosen path non-deterministic. |
+| `feature-dev` | Its workflow duplicates `finishing-work`, and competing process skills make the chosen path non-deterministic. |
 | `claude-code-setup`, `hookify`, `mcp-server-dev` | One-shot authoring tools, not per-turn context. Install for the session that needs one (`/plugin install <name>@claude-plugins-official`), then remove it. |
 | `remember` (Digital-Process-Tools) | Duplicates Claude Code's built-in cross-session auto-memory (`~/.claude/projects/*/memory/`), and runs its own hook-driven session-capture/compression pipeline with full shell privileges and an optional git-push backup — no benefit over the built-in system to justify that surface. |
 | `frontend-design` (Anthropic) | Overlapped by `impeccable`, which covers the same aesthetic-direction ground plus a deeper audit/critique/polish/harden command set, dedicated review agents, and an anti-pattern detector — the actual ask (bring existing product UI to production-grade, not just greenfield direction). One design skill, not two. |

@@ -6,7 +6,7 @@ allowed-tools: Bash(git status:*), Bash(git diff:*), Bash(git worktree:*), Bash(
 
 # Finishing work
 
-Layers on `superpowers:finishing-a-development-branch` and `superpowers:verification-before-completion`. The verification, no-pipe, synthesized-completion and destructive-git rules are in CLAUDE.md; this holds what they don't.
+The verification, no-pipe, synthesized-completion and destructive-git rules are in CLAUDE.md; this holds what they don't.
 
 ## 1. Definition of done
 
