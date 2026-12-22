@@ -5,23 +5,28 @@ description: Use before dispatching a subagent, fork, Workflow or team, and when
 
 # Dispatching agents
 
-CLAUDE.md § Execution holds the always-on rules: when to delegate, model choice, the `Goal:` line, the two standing lines, forks vs fresh agents, and which level may wait. This skill is the procedure and the harness behavior behind them.
+CLAUDE.md § Execution holds when to delegate and which model. This skill is the brief, the procedure and the harness behavior.
 
 ## 1. Writing the brief
 
 A dispatched agent re-derives scope from the prompt alone. The brief carries, in order:
 
-1. **`Goal:`** line, per CLAUDE.md.
+1. **`Goal:`** line: one sentence stating the concrete outcome, not the activity ("fix the race in the session-save hook", not "look into" it).
 2. **Context** — the issue, the branch, the worktree path to create or use, what is already claimed.
 3. **Slow steps with explicit timeouts.** The dispatcher knows the repo's hook and check costs; the subagent finds out by being killed inside a tool call (the default two-minute Bash timeout, an OOM under sibling load), and a killed agent cannot report its own death. Name each slow step and give it a timeout; for anything that can pass 10 minutes, include the detached pattern in §4.
 4. **MCP fallbacks.** An MCP the parent is using may not resolve in a subagent, intermittently (cause unidentified; a startup race is the suspect). Every MCP tool named in the brief gets a fallback: `github-rest` → `gh api` — except auto-merge, where the fallback is the bare `enablePullRequestAutoMerge` GraphQL mutation, never `gh pr merge --auto` (its extra GraphQL calls trip the secondary rate limit under concurrent load).
 5. **The done artifact** — a pushed SHA, a PR number — which you verify exists rather than trusting that the agent went idle.
-6. **The two standing lines** from CLAUDE.md, verbatim.
+6. **The two standing lines**, verbatim:
+   - _"Do not arm `Monitor` or `ScheduleWakeup`, and never end your turn waiting on a background task; retry inline a bounded number of times, then report what you could not get and stop."_
+   - _"You have a dispatcher. Corrections to your scope arrive during the run as a message from it; they are legitimate and you act on them."_
+
+Ask the agent to run the checks for its slice and include the output.
 
 Keep a one-line ledger per agent (issue, branch, worktree path) so reclaiming after a mass stop is a templated resume message, not a filesystem sweep.
 
 ## 2. Forks, fresh agents and containment
 
+- A different repo or an unrelated subsystem is a fresh agent.
 - A fork inherits your context and prompt cache: no re-briefing cost, and its tool output stays out of your context. Use it for exploratory, read-heavy work tied to this conversation.
 - A fork ignores `model` and runs on yours. Haiku work is always a fresh agent.
 - A fork buys no containment. It inherits the filesystem, the branch, the credentials and every write tool, plus the whole conversation's goal, and a narrow "read-only, do not fix" brief loses to that goal. **Read-only work goes to `Explore`, or a fresh agent with no `Write`/`Edit`.** Where a fork does scoped work anyway, verify what it did — `git status`, `git log`, any remote refs it could have created — not what it was told.
