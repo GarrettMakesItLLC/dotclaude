@@ -112,6 +112,40 @@ echo '{"branch": "edit"}' >"$WB/package-lock.json"
 run "$WB"
 grep -q '"rewritten"' "$WB/package-lock.json" && ! grep -q 'restored package-lock.json' <<<"$OUT" \
   && ok "a lockfile the branch had edited is not restored" || bad "dirty lock: $(cat "$WB/package-lock.json") $OUT"
+
+# The clean check belongs to the moment the lock is granted (#688): an edit made
+# while the install queues is someone's work. The holder keeps the gate until the
+# edit is in, so the run is known to have queued across it.
+rm -f "$R/REWRITE_LOCK"
+hold_gate() { ( exec 7>"$CHECK_LOCK_DIR/check.gate.lock"; flock 7; : >"$TMP/held"; while [ ! -e "$TMP/release" ]; do sleep 0.1; done ) & HOLD=$!; for _ in $(seq 1 100); do [ -e "$TMP/held" ] && break; sleep 0.1; done; }
+if command -v flock >/dev/null 2>&1; then
+  git -C "$WB" checkout -q -- package-lock.json
+  rm -f "$TMP/held" "$TMP/release"; : >"$R/install.log"
+  hold_gate
+  "$SW" "$WB" >"$TMP/queued.out" 2>&1 & SWP=$!
+  for _ in $(seq 1 200); do [ -e "$CHECK_LOCK_DIR/check.queued.info" ] && break; sleep 0.1; done
+  [ -e "$CHECK_LOCK_DIR/check.queued.info" ] && [ ! -s "$R/install.log" ] && ok "the install is queued behind the holder" || bad "never queued: $(cat "$TMP/queued.out")"
+  echo '{"edited": "while queued"}' >"$WB/package-lock.json"
+  : >"$TMP/release"; wait "$HOLD"; wait "$SWP"; RC=$?
+  [ "$RC" = 0 ] && [ -s "$R/install.log" ] && grep -q 'while queued' "$WB/package-lock.json" && ! grep -q 'restored package-lock.json' "$TMP/queued.out" \
+    && ok "a lockfile edited while the install was queued is left as it is" || bad "queued edit: rc=$RC $(cat "$WB/package-lock.json") $(cat "$TMP/queued.out")"
+  git -C "$WB" checkout -q -- package-lock.json
+
+  # A lock that is never granted is reported as that, once, with node_modules
+  # kept: it is not a failed install (#691).
+  rm -f "$TMP/held" "$TMP/release"; : >"$R/install.log"; mkdir -p "$WB/node_modules/keep"
+  hold_gate
+  OUT="$(CHECK_TIMEOUT=2 CHECK_REPORT_SECS=1 "$SW" "$WB" 2>&1)"; RC=$?
+  : >"$TMP/release"; wait "$HOLD"
+  [ "$RC" = 75 ] && grep -q 'the install did not start' <<<"$OUT" && ! grep -q 'install failed' <<<"$OUT" \
+    && [ -d "$WB/node_modules/keep" ] && [ ! -s "$R/install.log" ] \
+    && ok "a lock timeout exits 75 and is not called a failed install" || bad "lock timeout: rc=$RC $OUT"
+fi
+printf '#!/bin/sh\necho "$CHECK_TIMEOUT" >"%s"\nshift\nexec "$@"\n' "$TMP/wait.seen" >"$TMP/lockwait" && chmod +x "$TMP/lockwait"
+OUT="$(env -u CHECK_TIMEOUT SETUP_WORKTREE_LOCK="$TMP/lockwait" "$SW" "$WB" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ "$(cat "$TMP/wait.seen")" = 3600 ] && ok "the install outwaits the lock's default deadline" || bad "default wait: rc=$RC $(cat "$TMP/wait.seen") $OUT"
+OUT="$(CHECK_TIMEOUT=0 SETUP_WORKTREE_LOCK="$TMP/lockwait" "$SW" "$WB" 2>&1)"
+[ "$(cat "$TMP/wait.seen")" = 0 ] && ok "a caller's CHECK_TIMEOUT wins" || bad "explicit wait: $(cat "$TMP/wait.seen") $OUT"
 rm -f "$R/REWRITE_LOCK"
 
 # --------------------------------------------------------------------------

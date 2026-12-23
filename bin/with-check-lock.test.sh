@@ -371,6 +371,20 @@ waited=$((SECONDS - since))
 beats="$(grep -c 'waiting' "$fifo/a.out")"
 [ "$beats" -ge 1 ] && [ "$beats" -le $((waited + 2)) ] && ok "no spinning: $beats heartbeat(s) for a ~${waited}s wait" || bad "$beats heartbeats for a ~${waited}s wait"
 
+# All queued writers share one queued.info, so the row can be gone by the time
+# this one reaps it. The writer still runs, and prints no shell error (#691).
+echo "with-check-lock: a queued writer whose queue record is gone still runs, quietly"
+newlock
+"$LOCK" bash -c "while [ ! -e '$TMP/qw.release' ]; do sleep 0.1; done" >/dev/null 2>&1 & hp=$!
+wait_stamp "$CHECK_LOCK_DIR/check.1.info" "$hp"
+"$LOCK" --writer sh -c "touch '$TMP/qw.ran'; exit 7" >"$TMP/qw.out" 2>&1 & qp=$!
+wait_stamp "$CHECK_LOCK_DIR/check.queued.info" "$qp"
+rm -f "$CHECK_LOCK_DIR/check.queued.info"
+: >"$TMP/qw.release"
+wait "$hp"; wait "$qp"; rc=$?
+[ "$rc" = 7 ] && [ -e "$TMP/qw.ran" ] && ! grep -q 'No such file' "$TMP/qw.out" \
+  && ok "the command ran, its exit code came back, no error printed" || bad "rc=$rc $(cat "$TMP/qw.out")"
+
 echo "with-check-lock: a wall-clock jump mid-wait does not cause an early give-up"
 newlock
 fake="$TMP/fakedate"; mkdir -p "$fake"
