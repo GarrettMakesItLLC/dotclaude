@@ -494,34 +494,37 @@ grep -E '@claude-plugins-official": true' "$REPO_DIR/settings.json" | sed -E 's/
 # `--browser chromium` finds Playwright's own build, and chrome-devtools-mcp
 # takes the resolved path because it has no equivalent channel for it.
 #
-# Re-resolved on every bootstrap rather than pinned, since the build directory
-# carries a revision that changes with the Playwright version.
+# The build comes from bin/playwright-mcp-browser.sh, which installs the exact
+# revision the registered MCP release launches; the stable `playwright` package
+# installs a different one. So the MCP is registered first. The path is
+# re-resolved on every bootstrap rather than pinned, since the build directory
+# carries that revision; bin/doctor.sh reports a release that has moved on.
 # --------------------------------------------------------------------------
+if command -v claude >/dev/null 2>&1; then
+  echo
+  echo "→ Registering the Playwright MCP against its bundled Chromium (user scope)"
+  # Removed first, not skipped-if-present, so an older registration is replaced.
+  claude mcp remove --scope user playwright >/dev/null 2>&1 || true
+  claude mcp add --scope user playwright -- npx -y @playwright/mcp@latest --browser chromium
+  echo "  registered: playwright (--browser chromium)"
+fi
+
 if command -v npx >/dev/null 2>&1; then
   echo
-  echo "→ Pre-fetching bundled Chromium for the browser MCPs (no root needed)"
-  npx --yes playwright install chromium \
-    || echo "  WARNING: chromium prefetch failed — run 'npx playwright install chromium' manually" >&2
+  echo "→ Installing the Chromium build the Playwright MCP launches (no root needed)"
+  "$REPO_DIR/bin/playwright-mcp-browser.sh" --install \
+    || echo "  WARNING: chromium install failed — run '~/.claude/bin/playwright-mcp-browser.sh --install' manually" >&2
 fi
 
 CHROMIUM_BIN="$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome 2>/dev/null | tail -1)"
 [ -n "$CHROMIUM_BIN" ] || CHROMIUM_BIN="$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome 2>/dev/null | tail -1)"
 
 if command -v claude >/dev/null 2>&1; then
-  echo
-  echo "→ Registering browser MCPs against the bundled Chromium (user scope)"
   if [ -z "$CHROMIUM_BIN" ]; then
-    echo "  WARNING: no bundled Chromium found under ~/.cache/ms-playwright — browser MCPs not registered." >&2
-    echo "           Run 'npx playwright install chromium', then re-run bootstrap." >&2
+    echo "  WARNING: no bundled Chromium found under ~/.cache/ms-playwright — chrome-devtools MCP not registered." >&2
+    echo "           Run '~/.claude/bin/playwright-mcp-browser.sh --install', then re-run bootstrap." >&2
   else
     echo "  chromium: $CHROMIUM_BIN"
-    # Removed first, not skipped-if-present: the path carries a revision that
-    # moves with the Playwright version, so a registration from an older
-    # bootstrap points at a directory that no longer exists.
-    claude mcp remove --scope user playwright >/dev/null 2>&1 || true
-    claude mcp add --scope user playwright -- npx -y @playwright/mcp@latest --browser chromium
-    echo "  registered: playwright (--browser chromium)"
-
     claude mcp remove --scope user chrome-devtools >/dev/null 2>&1 || true
     claude mcp add --scope user chrome-devtools -- \
       npx -y chrome-devtools-mcp@latest --executablePath "$CHROMIUM_BIN"
