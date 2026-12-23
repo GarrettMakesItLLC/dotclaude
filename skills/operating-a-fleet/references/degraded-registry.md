@@ -86,8 +86,16 @@ rebuilt bytes.
 
 ## Publishing a new version in degraded mode
 
-Platform's release workflow cannot publish, and neither can a local `npm publish`. Take
-`@garrettmakesitllc/analytics@2.4.0` from platform PR #1233 as the example:
+Two outages stop platform's release workflow, and each has its own path. `fleet-mode.sh report` names
+the CI state; whether Packages itself refuses shows in an install (`403 … billing limit`).
+
+**Actions refused, Packages writable.** Do not use the mirror: a version that exists only there has no
+`@gmi/<name>@<version>` release or tag, and no other consumer can install it. Follow platform's
+`.claude/rules/releasing.md`, "Publishing when Actions is refused". The owner publishes, from
+`origin/main`; an agent prepares the promotion and stops.
+
+**Packages refused.** No `npm publish` can succeed, from Actions or locally, so the version goes to
+the mirror. Take `@garrettmakesitllc/analytics@2.4.0` from platform PR #1233 as the example:
 
 ```bash
 # in a platform worktree at the merged commit
