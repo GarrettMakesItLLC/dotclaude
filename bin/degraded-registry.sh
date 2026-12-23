@@ -6,8 +6,9 @@
 #   degraded-registry.sh off                route npm back to GitHub Packages, stop the mirror
 #   degraded-registry.sh status [--quiet]   say which mode npm is in; --quiet exits 0 only when ON and serving
 #   degraded-registry.sh start | stop       the mirror process alone, leaving ~/.npmrc as it is
-#   degraded-registry.sh populate [--rebuild] [--root DIR]... [--lockfile FILE]...
-#                                           copy every pinned version into the store (cache, then platform rebuild)
+#   degraded-registry.sh populate [--rebuild] [--baselines] [--root DIR]... [--lockfile FILE]...
+#                                           copy every pinned version, and the newest published version of each
+#                                           platform package, into the store (cache, then platform rebuild)
 #   degraded-registry.sh verify [LOCKFILE]...   exit 1 unless the mirror serves every pin (default ./package-lock.json)
 #   degraded-registry.sh pins [--root DIR]...   list every pin across the workspace's lockfiles
 #   degraded-registry.sh publish <pkg-dir|tarball>
@@ -60,7 +61,7 @@ END='# <<< dotclaude degraded-registry <<<'
 export GMI_REGISTRY_STORE="$STORE" GMI_REGISTRY_STATE="$STATE" GMI_REGISTRY_PORT="$PORT"
 
 die() { echo "$PROG: $*" >&2; exit 1; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-1}"; }
 
 # --- state probes ---------------------------------------------------------------
 

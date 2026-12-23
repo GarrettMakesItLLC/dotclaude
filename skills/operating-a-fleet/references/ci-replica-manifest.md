@@ -19,7 +19,8 @@ measure.
 | `jobs` | array | yes | The jobs, in the order they should run. |
 | `logDir` | string | no | Where per-job logs are written, relative to the repo root. Default `.ci-replica`. Gitignore it. |
 | `env` | object | no | Environment applied to every job. Job-level `env` wins on a key collision. |
-| `unset` | array of string | no | Variables removed from every job's environment before it runs. |
+| `allowEnv` | array of string | no | Variables passed from the caller's environment to every job, on top of the built-in allow-list below. |
+| `unset` | array of string | no | Names on an allow-list that no job may see. Wins over `allowEnv`. |
 
 **Set `"env": {"CI": "true"}` at the top level.** Actions sets `CI=true` in every job, and tools pick
 their defaults by it: Vitest fails a stray `.only` and an obsolete snapshot only under CI, Playwright
@@ -27,10 +28,28 @@ turns on retries and `forbidOnly`. A replica job without it runs the permissive 
 CI fails. If the repo caches task results (turbo), make `CI` part of the cache key too, or a result
 computed without it is replayed for a run with it.
 
-`unset` is load-bearing, not a nicety. On a box where `BASH_ENV` points at a shell profile, a `bash -c`
-step silently re-sources it and gets the ambient value back — so a run can be pointed at the wrong
-database, or the wrong Supabase project, and report a clean pass about the wrong thing. List every
-variable that must not leak in.
+### What a job can see
+
+A runner starts from an empty environment, so a job does too: `env -i`, then these names when the
+caller has them set, then the manifest's `env`.
+
+- `PATH HOME USER LOGNAME SHELL LANG LC_* TERM TMPDIR XDG_*`
+- `NVM_DIR ANDROID_* JAVA_HOME`
+- `NODE_AUTH_TOKEN GH_TOKEN GITHUB_TOKEN`
+- `CI_REPLICA_BASE`
+- `with-check-lock.sh`'s `CHECK_*` knobs, bare or under a repo's `envPrefix`, and the lease names
+  `FLEET_HOLDER FLEET_LEASE_* SANDBOX_LEASE_HOLDER`
+- `npm_config_registry` and `npm_config_replace_registry_host`, only when the registry is a
+  `127.0.0.1` mirror (`degraded-registry.md`)
+
+A credential an agent shell exports is absent, so a module that throws without it fails here as it does
+in CI, and no job reaches a live service by accident. `BASH_ENV` is absent too, so a `bash -c` step
+cannot re-source a profile and point a run at another product's database.
+
+A job that needs something else names it in `allowEnv`, globally or on the job: a sandbox-minting
+token, or a knob for this box (`A11Y_WORKERS`). Prefer the job, so the others stay clean. Every
+`requiresEnv` name is allowed implicitly. Do not list a name just because a job failed without it: if
+CI does not set it either, the failure is the finding.
 
 ## A job
 
@@ -39,6 +58,7 @@ variable that must not leak in.
 | `name` | string | yes | Unique. What `--job` selects and what the table and log file are named after. |
 | `commands` | array of string | yes | Run in order, in the repo root. A non-zero exit fails the job and skips its remaining commands. Empty for a `"local": false` job. |
 | `env` | object | no | Job-scoped environment, merged over the top-level `env`. |
+| `allowEnv` | array of string | no | Job-scoped names, added to the top-level `allowEnv`. |
 | `unset` | array of string | no | Job-scoped unsets, added to the top-level `unset`. |
 | `local` | boolean | no | Default `true`. `false` means this job **cannot** run here — a macOS runner, a hosted scanner. Reported NOT-RUN every run. |
 | `localReason` | string | when `local` is `false` | Why, and where it is verified instead. Printed in the table so the gap is visible, not inferred. |
@@ -47,7 +67,7 @@ variable that must not leak in.
 | `budgetSeconds` | integer | no | Wall-clock expectation. Over it, the job is still PASS but is flagged `over budget`. |
 | `mutatesTree` | array of glob | no | Paths this job is ALLOWED to leave changed in the working tree. Anything else it changes fails it — see below. |
 | `withoutFiles` | array of path | no | Paths that must be ABSENT while this job runs. The runner moves each aside before the job's commands and puts it back afterwards, including when the job fails or the run is interrupted. Repo-relative; an absolute path or one escaping the root is refused. |
-| `requiresEnv` | array of string | no | Variables the job cannot measure anything without, such as an ops-channel API key. Absent or empty in the runner's environment, the job is NOT-RUN with `not run: <VAR> is unset`, never a PASS. Source the key before running; the check reads the runner's own environment. |
+| `requiresEnv` | array of string | no | Variables the job cannot measure anything without, such as an ops-channel API key. Absent or empty in the runner's environment, the job is NOT-RUN with `not run: <VAR> is unset`, never a PASS. Source the key before running; the check reads the runner's own environment. Implies `allowEnv`. |
 | `unmeasuredExitCodes` | array of integer | no | Exit codes a command uses to mean "could not read the thing" rather than "read it and it is wrong" (an unreachable API). A command exiting with one makes the job NOT-RUN (`unmeasured: exit N`), which `fleet-merge.sh` refuses unless `--allow-not-run` names it. Every other non-zero exit stays a FAIL. |
 
 A command containing a newline is rejected at load: the plan is one command per line, and a multi-line
@@ -195,6 +215,11 @@ fails any of these refuses the set. Per job, the latest PASS or FAIL row across 
 ordered by the row's `finishedAt` (else the file's), FAIL winning a tie. NOT-RUN rows never cover a
 job and never override a result. The merge refuses on any effective FAIL and on any local job with no
 effective PASS, naming it, unless `--allow-not-run` excuses it.
+
+`$`-prefixed keys, at the top level and on a job, are documentation nothing reads, so both comparisons
+ignore them: a head manifest that differs from the base's only in notes is the same gate and needs no
+flag. `ci-replica.sh --base REF` without `--manifest` compares the two the same way before the first
+job and warns when they differ, so a run `fleet-merge.sh` would refuse is known up front.
 
 A promotion whose head changes the manifest together with the code a command checks cannot pass the
 base's manifest. `--accept-head-manifest` lets the verdict carry the head's hash instead, only when

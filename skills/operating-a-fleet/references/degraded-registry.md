@@ -22,12 +22,13 @@ Every consumer repo commits `@garrettmakesitllc:registry=https://npm.pkg.github.
 `.npmrc`. A project `.npmrc` outranks `~/.npmrc`, so the scope cannot be re-pointed from the user
 level, and a `npm_config_@…` environment variable cannot be exported from a shell profile. The
 switch does not touch the scope. `npm ci` fetches each tarball from the lockfile's `resolved` URL,
-and npm's `replace-registry-host` rewrites a named host to the **default** registry, which no repo
+and npm's `replace-registry-host=always` rewrites its host to the **default** registry, which no repo
 sets. So `on` writes this managed block to `~/.npmrc`, and `off` removes exactly that block:
 
 ```ini
 registry=http://127.0.0.1:4873/
-replace-registry-host=npm.pkg.github.com
+replace-registry-host=always
+allow-remote=all                              # npm 12 only; npm 10 ignores it
 //127.0.0.1:4873/:_authToken=degraded-local   # placeholder; `npm publish` wants a credential
 ```
 
@@ -39,13 +40,28 @@ three things:
   tarball, so a lockfile URL identifies exact bytes.
 - It answers packuments for the scope, with `dist.tarball` in GitHub's URL form. A lockfile written
   in degraded mode is therefore byte-identical to one written in normal mode.
-- It sends everything else to `registry.npmjs.org` with a 307. Tarballs pinned at npmjs are not
-  rewritten (only `npm.pkg.github.com` is), so they never pass through the mirror at all.
+- It sends everything else, tarballs pinned at npmjs included, to `registry.npmjs.org` with a 307.
 
 No repo has a committed change, and nothing in CI, Vercel or Railway is affected, because only this
 box's `~/.npmrc` changes. With the switch on, `npm ci` needs no `NODE_AUTH_TOKEN`, and
 `hooks/npm-install-guard.sh` stops demanding one for `npm ci`. Lockfile writers still read the
 scope's packuments from GitHub, so for them the guard still checks the token.
+
+### A replica run without the switch
+
+`on` changes installs for every session on the box. To route one replica run instead, start the mirror
+alone and pass the two npm settings; `ci-replica.sh` hands them to its jobs:
+
+```bash
+bin/degraded-registry.sh sync && bin/degraded-registry.sh start
+env npm_config_registry=http://127.0.0.1:4873/ npm_config_replace_registry_host=always \
+  ~/.claude/bin/ci-replica.sh
+```
+
+Without either, platform's `check` job fails at `node scripts/check-api-surface.mjs` with `npm pack`
+`E403`. Do not point the **scope** at the mirror (`npm_config_@garrettmakesitllc:registry`) to fix it:
+the version list would then come from the mirror, which lags GitHub's, and the check would diff against
+an older baseline and report breaks that are not there.
 
 ## The store, and how it gets populated
 
@@ -65,6 +81,13 @@ three refs: the working tree, `origin/dev` and `origin/main`. Fresh worktrees ar
 refs, so the mirror has to cover them too. When two checkouts share a remote, only the one with the
 newest `origin/main` counts. A second clone parked on an old branch would otherwise drag in every
 version its stale refs ever pinned. Pass its lockfile with `--lockfile` if it really is needed.
+
+`populate` with no `--root` or `--lockfile` also wants the **newest stable published version of every
+public platform package**, pinned or not (`--baselines` adds them to any other `populate`). Platform's
+`check:api-surface` packs that version to diff the next release against, and crashes on the first one
+the mirror lacks. The version and its integrity come from GitHub's metadata, which it still serves while
+it refuses tarballs; reading it needs `NODE_AUTH_TOKEN`. Run `populate --rebuild` before a platform
+replica: a version no cache holds can only come from a rebuild.
 
 Sources, in order:
 

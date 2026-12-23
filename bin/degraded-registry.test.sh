@@ -109,6 +109,41 @@ check "populate copies a pin from an npm cache" \
   "'$CLI' populate --lockfile '$TMP/consumer/package-lock.json' --cache '$TMP/cache' 2>/dev/null | grep -q 'copied from cache: 1'"
 check "populated bytes are the cached bytes" "cmp -s '$TGZ' '$TMP/held.tgz'"
 
+# --- populate: platform baselines no lockfile pins (#687) -----------------------------------
+# GitHub still serves metadata while it refuses tarballs; a static file server stands in for it.
+PLAT="$TMP/platform"; META="$TMP/ghmeta/@garrettmakesitllc"
+mkdir -p "$PLAT/packages/fixture" "$PLAT/packages/unreleased" "$PLAT/packages/internal" "$META"
+echo '{ "name": "@garrettmakesitllc/fixture", "version": "1.3.0" }' >"$PLAT/packages/fixture/package.json"
+echo '{ "name": "@garrettmakesitllc/unreleased", "version": "1.0.0" }' >"$PLAT/packages/unreleased/package.json"
+echo '{ "name": "@garrettmakesitllc/internal", "version": "1.0.0", "private": true }' >"$PLAT/packages/internal/package.json"
+git -C "$PLAT" init -q && git -C "$PLAT" add -A \
+  && git -C "$PLAT" -c user.name=t -c user.email=t@t commit -qm init
+cat >"$META/fixture" <<EOF
+{ "versions": { "1.2.3": { "dist": { "integrity": "$INTEGRITY", "tarball": "https://npm.pkg.github.com/x" } },
+  "1.2.0": { "dist": { "integrity": "sha512-b2xk" } }, "2.0.0-beta.1": { "dist": { "integrity": "sha512-cHJl" } } } }
+EOF
+META_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+python3 -m http.server "$META_PORT" --bind 127.0.0.1 --directory "$TMP/ghmeta" >/dev/null 2>&1 &
+META_PID=$!
+trap 'kill "$META_PID" 2>/dev/null; cleanup' EXIT
+for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$META_PORT/" && break; sleep 0.1; done
+baselines() { # metadata-url extra-args...
+  local url="$1"; shift
+  GMI_PLATFORM_DIR="$PLAT" GMI_PACKAGES_METADATA_URL="$url" "$CLI" populate --baselines --root "$TMP/empty" --cache "$TMP/cache" "$@" 2>&1
+}
+mkdir -p "$TMP/empty"; rm -f "$TGZ"
+out="$(baselines "http://127.0.0.1:$META_PORT")"; rc=$?
+check "the newest stable published version is mirrored though nothing pins it (rc $rc: $out)" "[ $rc = 0 ] && cmp -s '$TGZ' '$TMP/held.tgz'"
+check "never-published and private packages are not wanted" "grep -q 'pinned versions: 1 ' <<<\"\$out\""
+rm -f "$TGZ"
+sed -i "s|$INTEGRITY|sha512-$(printf 'other' | openssl dgst -sha512 -binary | base64 -w0)|" "$META/fixture"
+out="$(baselines "http://127.0.0.1:$META_PORT")"; rc=$?
+check "a baseline whose bytes nothing holds is reported, not served" "[ $rc -ne 0 ] && grep -q 'MISSING @garrettmakesitllc/fixture@1.2.3' <<<\"\$out\" && [ ! -e '$TGZ' ]"
+kill "$META_PID" 2>/dev/null; wait "$META_PID" 2>/dev/null
+out="$(baselines "http://127.0.0.1:$META_PORT")"; rc=$?
+check "unreadable metadata is reported, not read as nothing to do" "[ $rc -ne 0 ] && grep -q 'cannot read its published versions' <<<\"\$out\""
+cp "$TMP/held.tgz" "$TGZ"
+
 # --- sync: per-machine branches, since the org ruleset rejects pushes to main (#596) ----------
 SYNC="$TMP/sync"; mkdir -p "$SYNC"
 git init -q --bare -b main "$SYNC/remote.git"

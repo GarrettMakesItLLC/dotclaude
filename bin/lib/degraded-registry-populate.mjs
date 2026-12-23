@@ -4,7 +4,7 @@
 // against it. Run through bin/degraded-registry.sh (populate | verify | pins).
 //
 //   pins     [--root DIR]... [--lockfile FILE]...        TSV of every pin found
-//   populate [--root DIR]... [--lockfile FILE]... [--rebuild] [--cache DIR]...
+//   populate [--root DIR]... [--lockfile FILE]... [--baselines] [--rebuild] [--cache DIR]...
 //   verify   --lockfile FILE...                          exit 1 on any gap
 //
 // Where pins come from: every git repo directly under each --root (default
@@ -12,6 +12,14 @@
 // refs: the working tree, origin/dev and origin/main. A fresh worktree is cut
 // from one of the remote refs, so the mirror has to cover them as well as
 // whatever a checkout currently holds.
+//
+// Baselines: platform's check:api-surface packs the newest published version of
+// each package it is about to release, which often no lockfile pins. A populate
+// with no --root and no --lockfile (or with --baselines) therefore also wants the
+// newest stable published version of every public package in platform. GitHub
+// still answers metadata while it refuses tarballs, so the version and its
+// integrity come from there (NODE_AUTH_TOKEN), and the bytes from the same
+// sources as any pin.
 //
 // Where tarballs come from, in order:
 //   1. already in the store, with a matching integrity: nothing to do;
@@ -37,6 +45,7 @@ const HOME = os.homedir();
 const STORE = process.env.GMI_REGISTRY_STORE;
 const STATE = process.env.GMI_REGISTRY_STATE || path.join(HOME, '.local/state/gmi-registry');
 const PORT = process.env.GMI_REGISTRY_PORT || '4873';
+const GITHUB = (process.env.GMI_PACKAGES_METADATA_URL || 'https://npm.pkg.github.com').replace(/\/+$/, '');
 const PLATFORM = process.env.GMI_PLATFORM_DIR || path.join(HOME, 'workspace/platform');
 
 function die(msg) {
@@ -47,12 +56,13 @@ function die(msg) {
 // --- arguments ---------------------------------------------------------------
 
 const [cmd, ...rest] = process.argv.slice(2);
-const opts = { roots: [], lockfiles: [], caches: [], rebuild: false };
+const opts = { roots: [], lockfiles: [], caches: [], rebuild: false, baselines: false };
 for (let i = 0; i < rest.length; i++) {
   const a = rest[i];
   if (a === '--root') opts.roots.push(rest[++i]);
   else if (a === '--lockfile') opts.lockfiles.push(rest[++i]);
   else if (a === '--cache') opts.caches.push(rest[++i]);
+  else if (a === '--baselines') opts.baselines = true;
   else if (a === '--rebuild') opts.rebuild = true;
   else die(`unknown argument: ${a}`);
 }
@@ -136,6 +146,57 @@ function collectPins() {
     }
   }
   return pins;
+}
+
+// The public packages platform holds at any ref a release or a replica runs from.
+function platformPackages() {
+  const names = new Set();
+  for (const ref of ['HEAD', 'origin/dev', 'origin/main']) {
+    let files = '';
+    try { files = git(PLATFORM, ['ls-tree', '-r', '--name-only', ref, 'packages/']); } catch { continue; }
+    for (const f of files.split('\n').filter((l) => /^packages\/[^/]+\/package\.json$/.test(l))) {
+      const m = JSON.parse(git(PLATFORM, ['show', `${ref}:${f}`]));
+      if (!m.private && String(m.name).startsWith(SCOPE)) names.add(m.name);
+    }
+  }
+  return [...names].sort();
+}
+
+function newestStable(versions) {
+  const parts = (v) => v.split('.').map(Number);
+  return versions.filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => { const [x, y] = [parts(a), parts(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })
+    .at(-1);
+}
+
+// A baseline that cannot be looked up is returned as a problem, not dropped: the
+// caller would otherwise report a full store that still fails the check.
+async function collectBaselines() {
+  const found = { pins: [], problems: [] };
+  const names = platformPackages();
+  if (names.length === 0) {
+    found.problems.push(`baselines: no public packages found in ${PLATFORM} (GMI_PLATFORM_DIR names the checkout)`);
+    return found;
+  }
+  const token = process.env.NODE_AUTH_TOKEN;
+  await Promise.all(names.map(async (name) => {
+    try {
+      const res = await fetch(`${GITHUB}/${name.replace('/', '%2f')}`, {
+        headers: token ? { authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(30_000),
+      });
+      if (res.status === 404) return; // never published: nothing to diff against
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { versions = {} } = await res.json();
+      const version = newestStable(Object.keys(versions));
+      if (!version) return;
+      const { integrity, tarball } = versions[version].dist ?? {};
+      if (!integrity) throw new Error(`${version} has no integrity in its metadata`);
+      found.pins.push({ name, version, integrity, resolved: tarball, source: 'platform baseline' });
+    } catch (e) {
+      found.problems.push(`${name}: cannot read its published versions from ${GITHUB} (${e.message})`);
+    }
+  }));
+  return found;
 }
 
 // One entry per name@version. Two different integrities for one version means
@@ -265,7 +326,10 @@ function rebuild(p) {
 
 // --- commands -------------------------------------------------------------------------
 
-const pins = unique(collectPins());
+const wantBaselines = opts.baselines
+  || (cmd === 'populate' && !opts.roots.length && !opts.lockfiles.length);
+const baselines = wantBaselines ? await collectBaselines() : { pins: [], problems: [] };
+const pins = unique([...collectPins(), ...baselines.pins]);
 
 if (cmd === 'pins') {
   for (const p of pins) console.log([p.name, p.version, [...p.integrities].join(','), [...p.sources].join(',')].join('\t'));
@@ -288,7 +352,7 @@ if (cmd === 'verify') {
 
 // populate
 const caches = cacheDirs();
-const report = { present: 0, copied: 0, rebuilt: 0, conflict: [], missing: [], mismatch: [] };
+const report = { present: 0, copied: 0, rebuilt: 0, conflict: [], missing: [...baselines.problems], mismatch: [] };
 for (const p of pins) {
   const label = `${p.name}@${p.version}`;
   if (p.integrities.size > 1) {
