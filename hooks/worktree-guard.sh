@@ -557,6 +557,27 @@ if tool == "Bash":
             elif saved:
                 effective, have_base = saved.pop()
 
+    # A redirection with its target: `2>/dev/null`, `>> f`, `2>&1`, `&>f`,
+    # `<<'EOF'`, `< in`. Not `<(…)`/`>(…)`, whose `(` no target can start with.
+    REDIRECT = re.compile(
+        r"(?:(?<!\S)\d+|&)?(?:<<<|<<-?|<>|>>|>\||[<>])&?[ \t]*"
+        r"((?:\"[^\"]*\"|'[^']*'|\\.|[^\s|&;<>()\"'\\])+)"
+    )
+
+    def drop_redirects(seg, quoted):
+        """seg without its unquoted redirections, and the files the ones the
+        `>` scan skips (`2>f`, `&>f`) write to."""
+        kept, files, at = [], [], 0
+        for m in REDIRECT.finditer(seg):
+            if any(lo <= m.start() <= hi for lo, hi in quoted):
+                continue
+            kept.append(seg[at : m.start()] + " ")
+            at = m.end()
+            op, tgt = seg[m.start() : m.start(1)].strip(), m.group(1).strip(QUOTES)
+            if op[0] in "0123456789&" and ">" in op and not op.endswith("&") and tgt != "/dev/null":
+                files.append(tgt)
+        return "".join(kept) + seg[at:], files
+
     for _off, base, seg in per_seg:
         # Redirection: `> path` / `>> path`, not `2>&1`, `&>`, `>=`, or a
         # `[ a > b ]` test operator (single `>` inside `[ ... ]` is a string
@@ -599,10 +620,14 @@ if tool == "Bash":
         # whitespace tokens and three of them look like paths (#313). Falls
         # back to a plain split if the segment will not tokenise — a partial
         # read is better than dropping the check entirely.
+        # Redirections are removed first: they are the shell's, not arguments.
+        # Left in, `mv a b 2>/dev/null` names `2>/dev/null` as its destination
+        # and hides the real one (#692).
+        words, redirected = drop_redirects(seg, quoted)
         try:
-            toks_seg = shlex.split(seg)
+            toks_seg = shlex.split(words)
         except ValueError:
-            toks_seg = seg.split()
+            toks_seg = words.split()
         sed_at = next(
             (
                 i
@@ -652,6 +677,10 @@ if tool == "Bash":
         if toks:
             head = toks[0].rsplit("/", 1)[-1]
             if head in ("cp", "mv", "install", "tee"):
+                # `2>file` writes too. The scan above skips a `>` after a digit
+                # or `&`, so the file is judged here.
+                for tgt in redirected:
+                    out.append(f"{base}\t{tgt}" if base else tgt)
                 nonflags = [t for t in toks[1:] if not t.startswith("-")]
                 if nonflags:
                     tgt = nonflags[-1].strip(QUOTES)

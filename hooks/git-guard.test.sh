@@ -133,6 +133,40 @@ check 0 'gh api repos/o/r -f default_branch=main && git push origin feature/foo'
 check 2 'echo starting && git push --force origin main'
 check 2 'git push -f origin main && gh api repos/o/r -f x=1'
 check 0 'git add .env.example'
+
+# A forbidden form at the head of a LONG command is still seen. Under pipefail,
+# `printf "$long" | grep -q` reports no match when grep exits at the first one and
+# printf dies on the closed pipe, so the guard must not match through a pipe.
+filler="$(printf 'echo filler line %s\n' $(seq 1 4500))"
+for head in 'git push --no-verify origin x' 'git push --force origin main' 'git add .env' 'git commit -n -m x'; do
+  check 2 "$head$NL$filler"
+done
+
+# A command that only reads .env beside the git command is not a commit of it (#692).
+check 0 'grep -n API_KEY .env; git commit -m "x"'
+check 0 'grep -c . apps/web/.env.local 2>/dev/null && git add src/a.ts && git commit -m "x"'
+check 0 'git add src/a.ts && git commit -m "x" && ls -la .env | wc -l'
+check 0 'if [ -f .env ]; then echo y; fi; git commit -m "x"'
+check 0 "$(printf 'cd /w\ngit check-ignore .env >/dev/null 2>&1\ngit commit -m "x"')"
+# The file still cannot reach git: named directly, or through a pipe, a variable,
+# a loop, a substitution, a list file or a continued line.
+check 2 'grep -n API_KEY .env; git add .env'
+check 2 'test -f .env && git add -f .env'
+check 2 'grep X .env && git commit .env.local -m "x"'
+check 2 'ls .env | xargs git add'
+check 2 'git ls-files -o .env | xargs git add'
+check 2 'F=.env; git add $F'
+check 2 'for f in .env; do git add $f; done'
+check 2 'git add $(ls .env)'
+check 2 'ls .env > list; git add $(cat list)'
+check 2 'ls .env | tee list; git add $(cat list)'
+check 2 'cat .env & git add .env'
+check 2 'git -C /w add .env'
+check 2 'git -C "/w x" --no-pager add -f .env.local'
+check 0 'git -C /w add .env.example'
+check 0 'grep X .env; git -C /w commit -m "x"'
+check 2 "$(printf 'grep x a; git add \\\n  .env')"
+check 2 "$(printf 'git add \\\n  -f \\\n  .env.production')"
 check 0 'git add src/app.ts'
 check 0 'git log -n 5'
 check 0 'git clean -n'
