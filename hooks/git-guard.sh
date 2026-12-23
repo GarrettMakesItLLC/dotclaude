@@ -330,19 +330,22 @@ fi
 # `g"i"t` / `re\set` into the word they spell. DOTCLAUDE_NO_PREFILTER=1 turns it off.
 discard_possible=1
 if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
-  _c=${cmd//[\"\'\\]/}
+  # `tr`, not a bash ${var//…}: that is quadratic, and a hook that times out judges nothing.
+  _c="$(tr -d "\"'\\\\" <<<"$cmd")"
   case "$_c" in
     *git*) case "$_c" in *checkout*|*restore*|*switch*|*reset*|*read-tree*|*clean*) ;; *) discard_possible=0 ;; esac ;;
     *) discard_possible=0 ;;
   esac
 fi
 discard_report=""
-[ "$discard_possible" = 1 ] && discard_report="$(GG_CMD="$cmd" GG_INPUT="$input" python3 - <<'PY' 2>/dev/null
+# The command and the payload arrive on fds 3 and 4: one environment variable is
+# capped at 128 KB, and past that the exec fails before anything is judged.
+[ "$discard_possible" = 1 ] && discard_report="$(python3 - 3<<<"$cmd" 4<<<"$input" <<'PY' 2>/dev/null
 import json, os, re, shlex, subprocess
 
-raw = os.environ.get("GG_CMD", "")
+raw = open(3, encoding="utf-8", errors="surrogateescape", newline="").read()
 try:
-    base = json.loads(os.environ.get("GG_INPUT", "{}")).get("cwd") or os.getcwd()
+    base = json.load(open(4, encoding="utf-8", errors="surrogateescape")).get("cwd") or os.getcwd()
 except Exception:
     base = os.getcwd()
 

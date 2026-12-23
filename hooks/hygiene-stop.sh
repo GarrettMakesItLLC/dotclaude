@@ -21,10 +21,10 @@ case "$input" in
 esac
 command -v python3 >/dev/null 2>&1 || exit 0
 
-fields="$(INPUT="$input" python3 -c '
-import json, os
+fields="$(printf '%s' "$input" | python3 -c '
+import json, sys
 try:
-    d = json.loads(os.environ["INPUT"])
+    d = json.load(sys.stdin)
 except Exception:
     raise SystemExit(0)
 print(d.get("session_id") or "")

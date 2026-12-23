@@ -29,8 +29,10 @@ set -uo pipefail
 command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude xtrace-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude xtrace-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
 input="$(cat)"
 
-INPUT_JSON="$input" python3 - <<'PYEOF'
-import json, os, re, sys
+# The payload arrives on fd 3: one environment variable is capped at 128 KB, and
+# past that the exec fails before anything is judged.
+python3 - 3<<<"$input" <<'PYEOF'
+import json, re, sys
 
 SHELLS = {"bash", "sh", "dash", "rbash"}
 SHELL_VARS = {"$SHELL", "${SHELL}", "$BASH", "${BASH}"}
@@ -374,7 +376,7 @@ def blocked(local):
 
 
 try:
-    obj = json.loads(os.environ["INPUT_JSON"])
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
     if obj.get("tool_name") != "Bash":
         sys.exit(0)
     cmd = (obj.get("tool_input") or {}).get("command") or ""
