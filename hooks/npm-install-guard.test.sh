@@ -83,7 +83,8 @@ refusal() {
     | { (cd "$2" && "$GUARD") >/dev/null; } 2>&1
 }
 has() { # <label> <haystack> <needle> <want: yes|no>
-  if printf '%s' "$2" | grep -qF -- "$3"; then got=yes; else got=no; fi
+  # Not `printf | grep -q`: under pipefail a match can read as a miss (#695).
+  if grep -qF -- "$3" <<<"$2"; then got=yes; else got=no; fi
   [ "$got" = "$4" ] || { echo "FAIL: $1 (wanted '$3' present=$4)"; fail=1; }
 }
 unset NODE_AUTH_TOKEN

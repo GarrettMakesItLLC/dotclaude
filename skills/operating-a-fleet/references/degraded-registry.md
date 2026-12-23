@@ -91,8 +91,10 @@ the CI state; whether Packages itself refuses shows in an install (`403 … bill
 
 **Actions refused, Packages writable.** Do not use the mirror: a version that exists only there has no
 `@gmi/<name>@<version>` release or tag, and no other consumer can install it. Follow platform's
-`.claude/rules/releasing.md`, "Publishing when Actions is refused". The owner publishes, from
-`origin/main`; an agent prepares the promotion and stops.
+`.claude/rules/releasing.md`, "Publishing when Actions is refused": an agent promotes `dev` to `main`,
+then publishes from a clean checkout at `origin/main` with `node scripts/release-local.mjs --publish`
+(`npm run release:local` is its preflight), and `npm run check:release-tags` must exit 0. Never a bare
+`npm publish`, which leaves no release or tag.
 
 **Packages refused.** No `npm publish` can succeed, from Actions or locally, so the version goes to
 the mirror. Take `@garrettmakesitllc/analytics@2.4.0` from platform PR #1233 as the example:
