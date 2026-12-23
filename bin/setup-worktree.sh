@@ -247,7 +247,11 @@ if [ "$strategy" = install ]; then
     (
       [ -z "$cfg" ] || export NPM_CONFIG_USERCONFIG="$cfg"
       cd "$target" || exit 1
-      if [ -x "$LOCK" ]; then "$LOCK" --writer sh -c "$install_cmd"; else sh -c "$install_cmd"; fi
+      if [ -x "$LOCK" ]; then
+        CHECK_TIMEOUT="$install_wait" "$LOCK" --writer sh -c "$locked_install" sh "$install_cmd" "$clean_list"
+      else
+        sh -c "$locked_install" sh "$install_cmd" "$clean_list"
+      fi
     )
     rc=$?
     [ -z "$cfg" ] || rm -f "$cfg"
@@ -256,35 +260,73 @@ if [ "$strategy" = install ]; then
   # An install command that is not `npm ci` (a pinned `npx npm@11 install`, say)
   # can rewrite a tracked lockfile in a different npm's shape, which dirties a
   # tree that must stay clean — a validator's frozen-SHA worktree (#493). Note
-  # which lockfiles are clean now, and put back any the install rewrites.
-  clean_locks=()
-  for lf in package-lock.json npm-shrinkwrap.json; do
-    if [ -f "$target/$lf" ] && git -C "$target" ls-files --error-unmatch -- "$lf" >/dev/null 2>&1 \
-       && git -C "$target" diff --quiet -- "$lf" 2>/dev/null; then
-      clean_locks+=("$lf")
-    fi
-  done
+  # which lockfiles are clean, and put back any the install rewrites.
+  #
+  # Noted by the locked command itself, right before the install: the wait for
+  # the lock can last many minutes, and a lockfile edited during it is someone's
+  # work, not the install's rewrite. The list file exists only once the lock was
+  # granted, so its absence also means the install never ran. `exec` keeps the
+  # install the direct child that with-check-lock.sh forwards signals to. `sh`,
+  # not bash: bash would re-source BASH_ENV over the token and userconfig.
+  # shellcheck disable=SC2016  # expanded by the sh that runs it
+  locked_install='
+    : >"$2" || exit 1
+    for lf in package-lock.json npm-shrinkwrap.json; do
+      if [ -f "$lf" ] && git ls-files --error-unmatch -- "$lf" >/dev/null 2>&1 \
+         && git diff --quiet -- "$lf" 2>/dev/null; then
+        echo "$lf" >>"$2"
+      fi
+    done
+    exec sh -c "$1"'
+  clean_dir="$(mktemp -d "${TMPDIR:-/tmp}/setup-worktree.XXXXXX")"
+  clean_list="$clean_dir/clean-locks"
+  # Installs queue behind each other on a shared box, each for minutes, and this
+  # usually runs detached with nobody to retry it, so it outwaits the lock's
+  # default deadline. Bounded: a queued writer keeps new checks out.
+  # The repo's prefixed knob is read here because the generic one, once set,
+  # outranks it in the wrapper.
+  prefixed_wait="${env_prefix:+${env_prefix}_CHECK_TIMEOUT}"
+  [ -z "$prefixed_wait" ] || prefixed_wait="${!prefixed_wait:-}"
+  install_wait="${CHECK_TIMEOUT:-${prefixed_wait:-3600}}"
   restore_locks() {
     local lf
-    for lf in ${clean_locks[@]+"${clean_locks[@]}"}; do
+    [ -f "$clean_list" ] || return 0
+    while IFS= read -r lf; do
       if ! git -C "$target" diff --quiet -- "$lf" 2>/dev/null; then
         git -C "$target" checkout -- "$lf" 2>/dev/null \
           && say "restored $lf: '$install_cmd' rewrote it, and it was clean before the install"
       fi
-    done
+    done <"$clean_list"
+    rm -f "$clean_list"
+  }
+  # Exits when the lock never let the install start (75, and no list): nothing
+  # failed, so there is no tree to clear and no install to retry.
+  stop_if_never_ran() {
+    if [ "$1" -ne 75 ] || [ -f "$clean_list" ]; then return 0; fi
+    warn "the install did not start: the wait for the check lock ran out (exit 75; the holder is named above)."
+    warn "Re-run when the box is quieter, or wait without a deadline:  CHECK_TIMEOUT=0 ~/.claude/bin/setup-worktree.sh $target"
+    exit 75
   }
   say "installing dependencies: $install_cmd"
-  trap restore_locks EXIT
-  if ! do_install; then
+  trap 'restore_locks; rm -rf "$clean_dir"' EXIT
+  install_rc=0
+  do_install || install_rc=$?
+  if [ "$install_rc" -ne 0 ]; then
+    stop_if_never_ran "$install_rc"
+    restore_locks
     warn "first install failed — clearing node_modules and retrying once…"
     find "$target" -type d -name node_modules -prune -exec rm -rf {} +
-    if ! do_install; then
+    install_rc=0
+    do_install || install_rc=$?
+    if [ "$install_rc" -ne 0 ]; then
+      stop_if_never_ran "$install_rc"
       warn "install failed — resolve it, then re-run: ~/.claude/bin/setup-worktree.sh $target"
       [ -n "${NODE_AUTH_TOKEN:-}" ] || warn "NODE_AUTH_TOKEN is unset — auth-gated packages need it."
       exit 1
     fi
   fi
   restore_locks
+  rm -rf "$clean_dir"
   trap - EXIT
   verify_scopes || exit 1
 fi

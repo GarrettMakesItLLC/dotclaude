@@ -180,6 +180,12 @@ claude mcp add --scope user chrome-devtools -- \
   npx -y chrome-devtools-mcp@latest --executablePath ~/.cache/ms-playwright/chromium-<rev>/chrome-linux64/chrome
 ```
 
+Each `@playwright/mcp` release launches one exact Chromium revision, which is not
+the one `npx playwright install chromium` fetches. `bin/playwright-mcp-browser.sh
+--install` installs the revision the registered release expects; bootstrap runs
+it, and `bin/doctor.sh` warns when that build is missing. `@latest` moves on its
+own, so a new release can need the install again.
+
 `--browser chromium` lets Playwright find its own build; `chrome-devtools-mcp`
 has no equivalent channel for it and takes the path. The path carries a
 revision that moves with the Playwright version, so bootstrap re-resolves and

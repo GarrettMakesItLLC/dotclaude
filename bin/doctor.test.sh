@@ -174,4 +174,17 @@ echo '{"mcpServers":{}}' >"$HOME/.claude.json"
 run
 ! grep -q 'UPLOAD_POST_API_KEY' <<<"$OUT" && ok "no upload-post MCP, no check" || bad "upload-post absent: $OUT"
 
+# The Playwright MCP's own browser revision, not just any Chromium (#676).
+! grep -q 'Playwright MCP' <<<"$OUT" && ok "no playwright MCP, no line" || bad "playwright absent: $OUT"
+echo '{"mcpServers":{"playwright":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}' >"$HOME/.claude.json"
+npxd="$HOME/.npm/_npx/x"; mkdir -p "$npxd/node_modules/playwright-core" "$TMP/browsers/chromium-41"
+echo '{"_npx":{"packages":["@playwright/mcp@latest"]}}' >"$npxd/package.json"
+echo '{"browsers":[{"name":"chromium","revision":"42"}]}' >"$npxd/node_modules/playwright-core/browsers.json"
+export PLAYWRIGHT_BROWSERS_PATH="$TMP/browsers"; unset npm_config_cache
+run
+grep -q '!.*Playwright MCP cannot launch.*chromium-42' <<<"$OUT" && grep -q 'playwright-mcp-browser.sh --install' <<<"$OUT" && ok "a missing browser build warns with the install command" || bad "playwright missing: $OUT"
+mkdir -p "$TMP/browsers/chromium-42"; touch "$TMP/browsers/chromium-42/INSTALLATION_COMPLETE"
+run
+grep -q '✓.*Playwright MCP.*chromium-42' <<<"$OUT" && ok "the installed build passes" || bad "playwright present: $OUT"
+
 exit "$fail"

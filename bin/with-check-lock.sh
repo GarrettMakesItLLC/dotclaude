@@ -388,7 +388,7 @@ note_if_idle() {
 proc_starttime() {
   local line
   is_pid "${1:-}" || return 0
-  read -r line <"/proc/$1/stat" 2>/dev/null || return 0
+  read -r line 2>/dev/null <"/proc/$1/stat" || return 0
   line="${line##*) }"
   awk '{print $20}' <<<"$line"
 }
@@ -419,10 +419,15 @@ stamp() {
 #
 # Only if the row still names THIS pid: a second writer stamps the gate while the
 # first is still running it, and the first must not delete the newcomer's row.
+#
+# The row may also be gone: every queued writer shares one `queued.info`, so
+# another writer can replace it and then reap it. `2>/dev/null` precedes the
+# `<file` because redirections apply left to right; after it, the failed open
+# prints an error that reads as the reason the command did not run.
 reap_stamp() {
   local started pid cmd since
   [ -n "$stamp_file" ] || return 0
-  if IFS=$'\t' read -r started pid cmd since <"$stamp_file" 2>/dev/null && [ "$pid" = "$$" ]; then
+  if IFS=$'\t' read -r started pid cmd since 2>/dev/null <"$stamp_file" && [ "$pid" = "$$" ]; then
     rm -f "$stamp_file"
   fi
 }

@@ -131,7 +131,8 @@ The wave procedure, and the traps that cost a full session the first time throug
 `bin/degraded-registry.sh on`, with no committed repo change and no owner sign-off, because nothing
 about the merge gate moves. Never substitute versions or install `--offline` to get around it.
 Setup, populating the mirror, degraded publishes from platform, and syncing to the other machine:
-`references/degraded-registry.md`.
+`references/degraded-registry.md`. With only Actions refused, agents publish platform's packages to
+GitHub Packages through its release script, not to the mirror (same reference, "Publishing a new version").
 
 ## The gate in degraded mode: a declarative CI replica
 
