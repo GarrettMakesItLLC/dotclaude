@@ -33,7 +33,8 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
   case "$input" in
     *'\u'*) ;;
     *)
-      _s=${input//[\"\'\\]/}  # quotes and backslashes removed, as the shell would
+      # `tr`, not a bash ${var//…}: that is quadratic, and a hook that times out judges nothing.
+      _s="$(tr -d "\"'\\\\" <<<"$input")"  # quotes and backslashes removed, as the shell would
       case "$_s" in *prisma*push* | *push*prisma*) ;; *) exit 0 ;; esac
       ;;
   esac
@@ -54,7 +55,7 @@ normalized="$(printf '%s' "$command_str" | tr '\n' ' ' | tr -s ' ' | tr -d "\"'"
 
 # `prisma` at a command position (after env assignments and a runner), so prose
 # that merely names the command is not judged.
-printf '%s' "$normalized" | grep -Eq '(^|[;&|(]|&&)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*((npx|bunx|pnpm|pnpm[[:space:]]+exec|yarn|npm[[:space:]]+exec([[:space:]]+--)?)[[:space:]]+)?([^[:space:]]*/)?prisma[[:space:]]+db[[:space:]]+push([[:space:]]|$)' || exit 0
+grep -Eq '(^|[;&|(]|&&)[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*((npx|bunx|pnpm|pnpm[[:space:]]+exec|yarn|npm[[:space:]]+exec([[:space:]]+--)?)[[:space:]]+)?([^[:space:]]*/)?prisma[[:space:]]+db[[:space:]]+push([[:space:]]|$)' <<<"$normalized" || exit 0
 
 dir="${hook_cwd:-$PWD}"
 cd_target="$(printf '%s' "$normalized" | grep -oE '(^|[;&|(]|&&)[[:space:]]*cd[[:space:]]+[^[:space:];&|]+' | head -1 | sed -E 's/.*cd[[:space:]]+//')"

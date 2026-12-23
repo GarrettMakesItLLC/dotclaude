@@ -116,10 +116,37 @@ corepack npm@10.8.2 install '@gmi/analytics@npm:@garrettmakesitllc/analytics@2.4
 ```
 
 The lockfile records GitHub's URL form, `.../analytics/2.4.0/<sha1>`, exactly as normal mode
-would. Once billing is restored, publish **the same tarball file** from the store
-(`npm publish ~/.local/share/gmi-registry/packages/analytics/analytics-2.4.0.tgz`) and do not
-rebuild it. GitHub then holds those bytes under that URL, and every lockfile written in the
-meantime keeps working.
+would, so it keeps working only if GitHub later holds those same bytes.
+
+### Moving a store version to GitHub Packages
+
+Once Packages accepts writes, a version the store holds is published through platform's
+`release-local.mjs`, never with a bare `npm publish` of the stored file, which leaves no release or
+tag. `release-local.mjs` publishes what the checkout builds, so first compare those bytes with every
+`store/*` branch of the store repo; the local store can lag the other machine's:
+
+```bash
+# in a clean platform checkout at origin/main
+npm ci && npm run build
+out="$(mktemp -d)" && npm pack ./packages/analytics --pack-destination "$out"
+sha1sum "$out"/*.tgz
+
+store=~/.local/share/gmi-registry
+git -C "$store" fetch --prune origin
+for b in $(git -C "$store" for-each-ref --format='%(refname)' refs/remotes/origin/store refs/remotes/origin/main); do
+  git -C "$store" cat-file -e "$b:packages/analytics/analytics-2.4.0.tgz" 2>/dev/null || continue
+  echo "$(git -C "$store" show "$b:packages/analytics/analytics-2.4.0.tgz" | sha1sum) $b"
+done
+```
+
+- **Every sha1 matches, or no branch holds the version**: publish with
+  `node scripts/release-local.mjs --publish`.
+- **Any sha1 differs**: bump the version in platform and publish the bump. Never publish different
+  bytes under a version the store already holds: each lockfile written from the mirror pins the
+  stored sha1 and would fail to install.
+
+`release-local.mjs` does not make this comparison itself (GarrettMakesItLLC/platform#1785), and it
+publishes every pending package, so compare each one that `--check` lists.
 
 ## The other machine
 
@@ -148,10 +175,11 @@ the commit in the local store and exits non-zero; the next run shares it.
 
 When GitHub Packages serves downloads again:
 
-1. Publish every tarball the store holds that GitHub lacks, **from the stored files**.
-2. `bin/degraded-registry.sh off` on each machine.
-
-Nothing else changes, because no repo has a committed change to revert.
+1. Publish the store versions GitHub lacks, as in "Moving a store version to GitHub Packages".
+2. Move every lockfile that pins a store version GitHub will not get (its bytes differ, or platform's
+   `main` is past it) to a published version, through a normal PR. With the mirror off, that pin
+   cannot install.
+3. `bin/degraded-registry.sh off` on each machine.
 
 ## Files
 

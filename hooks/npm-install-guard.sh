@@ -183,16 +183,14 @@ npm_flags='([^[:space:];&|]+[[:space:]]+)*'
 
 writes_lockfile=0
 # `npm audit` alone only reports; it is `npm audit fix` that rewrites.
-if printf '%s' "$judged" \
-     | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}($mutating)${trail}" \
-   || printf '%s' "$judged" \
-     | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}audit[[:space:]]+fix${trail}"; then
+if grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}($mutating)${trail}" <<<"$judged" \
+   || grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}audit[[:space:]]+fix${trail}" <<<"$judged"; then
   writes_lockfile=1
 fi
 
 # Everything that FETCHES packages, which is the lockfile writers plus `npm ci`.
 fetches=$writes_lockfile
-if printf '%s' "$judged" | grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}ci${trail}"; then
+if grep -qE "${lead}${npm_re}[[:space:]]+${npm_flags}ci${trail}" <<<"$judged"; then
   fetches=1
 fi
 
@@ -319,7 +317,7 @@ if ((fetches)) && [ -n "$npmrc" ]; then
   after_assign="$(printf '%s' "$command_str" | sed -n 's/.*NODE_AUTH_TOKEN=//p' | head -1)"
   [ -n "$after_assign" ] || after_assign="$command_str"
   unset_re="(${lead}unset[[:space:]]+([^[:space:];&|]+[[:space:]]+)*NODE_AUTH_TOKEN${trail}|${lead}env[[:space:]]+([^[:space:];&|]+[[:space:]]+)*(-u[[:space:]]*|--unset[= ])NODE_AUTH_TOKEN${trail})"
-  if printf '%s' "$after_assign" | grep -qE "$unset_re"; then
+  if grep -qE "$unset_re" <<<"$after_assign"; then
     inline=' '
   fi
   if [ -n "$inline" ]; then
@@ -346,7 +344,7 @@ if ((fetches)) && [ -n "$npmrc" ]; then
         var="$(printf '%s' "$inline" | sed -E 's/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?.*/\1/')"
         # Anything that is not a plain variable name is an expansion this hook
         # cannot evaluate — treat it as opaque and allow, rather than guessing.
-        if printf '%s' "$var" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*$'; then
+        if grep -qE '^[A-Za-z_][A-Za-z0-9_]*$' <<<"$var"; then
           token="$(env_value "$var")"
           source_desc="\$$var"
         else
@@ -509,7 +507,7 @@ fi
 # npm corepack defaults to (verified: npm 12.0.1), with no error and no warning
 # (MuscleBuddy#5551). It has to be refused BEFORE the "already pinned" allowance below,
 # which used to let it straight through on the strength of the string alone.
-if printf '%s' "$judged" | grep -qE "${lead}npx[[:space:]]+(--[^[:space:]]+[[:space:]]+)*npm@"; then
+if grep -qE "${lead}npx[[:space:]]+(--[^[:space:]]+[[:space:]]+)*npm@" <<<"$judged"; then
   cat >&2 <<EOF
 ⛔ dotclaude npm-install-guard: \`npx npm@${pinned}\` looks like the pinned regeneration path and is not.
 

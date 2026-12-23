@@ -27,11 +27,13 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
   case "$input" in *'<<'*|*'\u'*) ;; *) exit 0 ;; esac
 fi
 
-INPUT_JSON="$input" python3 - <<'PYEOF'
-import json, os, re, sys
+# The payload arrives on fd 3: one environment variable is capped at 128 KB, and
+# past that the exec fails before anything is judged.
+python3 - 3<<<"$input" <<'PYEOF'
+import json, re, sys
 
 try:
-    obj = json.loads(os.environ["INPUT_JSON"])
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 if obj.get("tool_name") != "Bash":

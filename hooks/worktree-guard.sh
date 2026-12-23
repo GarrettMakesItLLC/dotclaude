@@ -148,7 +148,8 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
     *)
       _bash_re='"tool_name"[[:space:]]*:[[:space:]]*"Bash"'
       if [[ $input =~ $_bash_re ]]; then
-        _s=${input//[\"\'\\]/}
+        # `tr`, not a bash ${var//…}: that is quadratic, and a hook that times out judges nothing.
+        _s="$(tr -d "\"'\\\\" <<<"$input")"
         case "$_s" in *node_modules*) ;; *) link_py=true ;; esac
         case "$_s" in *'>'*|*sed*|*cp*|*mv*|*install*|*tee*|*'open('*) ;; *) cand_py=true ;; esac
       fi
@@ -156,11 +157,13 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
   esac
 fi
 link_err="$(mktemp 2>/dev/null || echo /tmp/worktree-guard-link-err.$$)"
-link_verdict="$(INPUT_JSON="$input" $link_py - <<'PYEOF' 2>"$link_err"
+# The payload arrives on fd 3: one environment variable is capped at 128 KB, and
+# past that the exec fails before anything is judged.
+link_verdict="$($link_py - 3<<<"$input" <<'PYEOF' 2>"$link_err"
 import json, os, re, shlex, sys
 
 try:
-    obj = json.loads(os.environ.get("INPUT_JSON", ""))
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 if obj.get("tool_name", "") != "Bash":
@@ -250,11 +253,11 @@ fi
 # the whole guard off and flipped every BLOCK case in the self-test to
 # pass-as-allowed — nothing in a real session would have shown it (#319).
 guard_err="$(mktemp 2>/dev/null || echo /tmp/worktree-guard-err.$$)"
-candidates="$(INPUT_JSON="$input" $cand_py - <<'PYEOF' 2>"$guard_err"
+candidates="$($cand_py - 3<<<"$input" <<'PYEOF' 2>"$guard_err"
 import json, os, re, shlex, sys
 
 try:
-    obj = json.loads(os.environ.get("INPUT_JSON", ""))
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 
@@ -829,7 +832,7 @@ check_one() {
         # Matched against the raw payload, so the anchor allows any non-word
         # character before `cd` — the command sits inside JSON, where it is
         # preceded by a quote rather than by start-of-line.
-        if printf '%s' "$input" | grep -qE '(^|[^a-zA-Z0-9_/.-])cd +((\\?")?\$|`|-([ "\\]|$))'; then
+        if grep -qE '(^|[^a-zA-Z0-9_/.-])cd +((\\?")?\$|`|-([ "\\]|$))' <<<"$input"; then
           echo "Reason: '$file_path' is relative, and the \`cd\` before it is one this guard" >&2
           echo "  cannot resolve — a variable, \`cd -\`, or a bare \`cd\`. So the directory" >&2
           echo "  this write lands in is not knowable from the command text, and unknowable" >&2
