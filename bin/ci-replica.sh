@@ -455,21 +455,33 @@ while IFS="	" read -r idx name; do
     continue
   fi
 
-  # `env -i`, then the allowed names that are set here, then the manifest's own
-  # KEY=VALUEs, which win. `unset` drops a name from the allowed set; exporting
-  # it empty is a different thing and several checks cannot tell the difference.
+  # The job inherits this environment minus every name that is not allowed, one
+  # `env -u NAME` each. Not `env -i NAME=value`: that would put a token in env's
+  # argv, which any process can read through ps. Only names, the manifest's own
+  # KEY=VALUEs (committed, so not secret; they win) and the mirror's loopback
+  # settings are arguments. The names come from `env -0`, what a child really
+  # inherits; `compgen -e` misses exported functions (BASH_FUNC_*). `unset` drops
+  # a name from the allowed set; exporting it empty is a different thing and
+  # several checks cannot tell the difference.
   # No display survives, as on a runner: a stuck WSLg session stops headless
   # Chromium firing requestAnimationFrame, which fails a whole browser suite
   # (#659). A job that needs one names it in `env`.
-  envargs=("-i")
+  # OLDPWD is named outright: the `cd` that starts each command sets it.
+  envargs=(-u OLDPWD)
   declare -A manifest_allows=() manifest_unsets=()
   while IFS= read -r k; do [ -n "$k" ] && manifest_allows["$k"]=1; done < "$d/allow"
   while IFS= read -r k; do [ -n "$k" ] && manifest_unsets["$k"]=1; done < "$d/unset"
-  while IFS= read -r k; do
-    [ -n "${!k+set}" ] && [ -z "${manifest_unsets[$k]:-}" ] || continue
-    [ -n "${manifest_allows[$k]:-}" ] || job_env_name_allowed "$k" || continue
-    envargs+=("$k=${!k}")
-  done < <(compgen -e)
+  # A list that could not be read removes nothing, so it stops the run.
+  mapfile -d '' -t inherited < <(command env -0)
+  wait "$!" && [ "${#inherited[@]}" -gt 0 ] || die "cannot list the environment (env -0), so no job can be given a clean one"
+  for k in "${inherited[@]}"; do
+    k="${k%%=*}"
+    if [ -z "${manifest_unsets[$k]:-}" ]; then
+      if [ -n "${manifest_allows[$k]:-}" ] || job_env_name_allowed "$k"; then continue; fi
+    fi
+    envargs+=(-u "$k")
+  done
+  unset inherited
   envargs+=("${MIRROR_ENV[@]+"${MIRROR_ENV[@]}"}")
   while IFS= read -r kv; do [ -n "$kv" ] && envargs+=("$kv"); done < "$d/env"
 
@@ -530,7 +542,7 @@ while IFS="	" read -r idx name; do
     # stdin is /dev/null: the loop reads the job's command list from stdin, so a
     # command that reads it would eat the remaining commands and the job would
     # end 0 as a PASS.
-    ( cd "$ROOT" && env "${envargs[@]}" bash -c "$cmd" 9>&- </dev/null ) >> "$log" 2>&1
+    ( cd "$ROOT" && command env "${envargs[@]}" bash -c "$cmd" 9>&- </dev/null ) >> "$log" 2>&1
     rc=$?
     echo "### exit: $rc" >> "$log"
     if [ "$rc" -ne 0 ]; then failed_cmd="$cmd"; break; fi

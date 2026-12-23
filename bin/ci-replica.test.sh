@@ -121,6 +121,27 @@ NODE_AUTH_TOKEN=n GH_TOKEN=g GITHUB_TOKEN=h ANDROID_HOME=/a JAVA_HOME=/j NVM_DIR
   CHECK_SLOTS=1 MB_CHECK_LOCK_HELD=1 FLEET_HOLDER=f SANDBOX_LEASE_HOLDER=s \
   run '{"version":1,"jobs":[{"name":"a","commands":["test -n \"$PATH\" && test -n \"$HOME\"","test \"$NODE_AUTH_TOKEN$GH_TOKEN$GITHUB_TOKEN$ANDROID_HOME$JAVA_HOME$NVM_DIR$LC_ALL$XDG_CACHE_HOME\" = ngh/a/j/nC/x","test \"$CHECK_SLOTS$MB_CHECK_LOCK_HELD$FLEET_HOLDER$SANDBOX_LEASE_HOLDER\" = 11fs"]}]}'
 [ "$RC" = 0 ] && ok "toolchain, package-token, lock and lease variables pass" || bad "allow-list: rc=$RC $OUT"
+cir_leak() { :; }; export -f cir_leak
+run '{"version":1,"jobs":[{"name":"a","commands":["! type cir_leak 2>/dev/null","test \"$(env | grep -c BASH_FUNC_)\" = 0"]}]}'
+[ "$RC" = 0 ] && ok "a job cannot see an exported shell function" || bad "function leaked: rc=$RC $OUT"
+unset -f cir_leak
+
+# Allowed values are secrets, and argv is world-readable: every program the
+# runner starts by name logs its arguments, and no value may be in the log.
+ARGV="$TMP/argv.log"; mkdir -p "$TMP/spy"
+for tool in env bash python3 git; do
+  real="$(command -v "$tool")"
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s" "$@" >>"%s"\nexec "%s" "$@"\n' "$tool" "$ARGV" "$real" > "$TMP/spy/$tool"
+  chmod +x "$TMP/spy/$tool"
+done
+# shellcheck disable=SC2016  # expanded by the job's shell
+PATH="$TMP/spy:$PATH" NODE_AUTH_TOKEN=argv-spy-token GH_TOKEN=argv-spy-gh \
+  run '{"version":1,"allowEnv":["CIR_SENTINEL"],"env":{"PLAIN":"manifest-value"},"jobs":[{"name":"a","commands":["test \"$CIR_SENTINEL$NODE_AUTH_TOKEN$GH_TOKEN\" = shell-credentialargv-spy-tokenargv-spy-gh"]}]}'
+[ "$RC" = 0 ] && grep -qx 'PLAIN=manifest-value' "$ARGV" && grep -qx bash "$ARGV" \
+  && ok "allowed values reach the job, and the spy sees the runner's argv" || bad "argv spy: rc=$RC $OUT"
+# The job's own command names shell-credentialargv-spy-…; that line is the manifest's.
+! grep -vF 'test "$CIR_SENTINEL' "$ARGV" | grep -E 'shell-credential|argv-spy' >/dev/null \
+  && ok "no allowed value appears in any argv the runner builds" || bad "a value reached argv: $(grep -nE 'shell-credential|argv-spy' "$ARGV")"
 MB_CHECK_ISSUE_TOKEN=x CHECK_SLOTS_KEY=x run '{"version":1,"jobs":[{"name":"a","commands":["test -z \"${MB_CHECK_ISSUE_TOKEN+set}${CHECK_SLOTS_KEY+set}\""]}]}'
 [ "$RC" = 0 ] && ok "a name that only resembles a lock knob does not" || bad "lock pattern too wide: rc=$RC $OUT"
 unset CIR_SENTINEL

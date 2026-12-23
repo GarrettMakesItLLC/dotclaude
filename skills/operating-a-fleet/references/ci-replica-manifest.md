@@ -30,8 +30,8 @@ computed without it is replayed for a run with it.
 
 ### What a job can see
 
-A runner starts from an empty environment, so a job does too: `env -i`, then these names when the
-caller has them set, then the manifest's `env`.
+A runner starts from an empty environment, so a job does too. It gets these names when the caller has
+them set, then the manifest's `env`; every other variable and exported shell function is removed.
 
 - `PATH HOME USER LOGNAME SHELL LANG LC_* TERM TMPDIR XDG_*`
 - `NVM_DIR ANDROID_* JAVA_HOME`
@@ -44,7 +44,9 @@ caller has them set, then the manifest's `env`.
 
 A credential an agent shell exports is absent, so a module that throws without it fails here as it does
 in CI, and no job reaches a live service by accident. `BASH_ENV` is absent too, so a `bash -c` step
-cannot re-source a profile and point a run at another product's database.
+cannot re-source a profile and point a run at another product's database. Allowed values are inherited,
+never passed as arguments, so a token does not show in `ps`. The manifest's `env` values do, so a
+secret belongs in `allowEnv`, not `env`.
 
 A job that needs something else names it in `allowEnv`, globally or on the job: a sandbox-minting
 token, or a knob for this box (`A11Y_WORKERS`). Prefer the job, so the others stay clean. Every
