@@ -12,9 +12,12 @@
 #   - a job that CANNOT run here (macOS, CodeQL) reports NOT-RUN, never PASS
 #   - NOT-RUN is called out in the summary, so a green-looking table cannot be
 #     mistaken for coverage it does not have
-#   - variables named in `unset` are removed from the child environment, because
-#     a bash layer re-sourcing a profile is how a run gets pointed at the wrong
-#     database and passes about the wrong thing
+#   - a job starts from an empty environment, as on a runner, plus the allow-list
+#     in `job_env_name_allowed` and the names the manifest admits (`allowEnv`,
+#     `requiresEnv`). A credential the calling shell exports would otherwise make
+#     a module that throws without it pass here and fail in CI, or let a job reach
+#     a live service
+#   - variables named in `unset` are removed even when the allow-list has them
 #
 #   ci-replica.sh [--manifest PATH] [--job NAME]... [--data-plane] [--list]
 #                 [--log-dir DIR] [--repo-root DIR] [--no-tree-guard]
@@ -30,6 +33,16 @@
 # removed, so the base a job measures against is always the one this run was
 # given.
 #
+# With --base and no --manifest, a head manifest that differs from REF's in more
+# than `$`-prefixed documentation keys is called out before any job runs:
+# fleet-merge.sh judges the verdict against the base's manifest, so it would
+# refuse the finished run.
+#
+# npm routed at the degraded mirror by environment
+# (npm_config_registry=http://127.0.0.1:PORT/ npm_config_replace_registry_host=always,
+# references/degraded-registry.md) reaches the jobs. Any other registry in the
+# caller's environment does not.
+#
 # Every run writes <log-dir>/verdict.json: the SHA and tree state it started
 # from, the machine (CI_REPLICA_MACHINE_ID, else the hostname), the manifest's
 # sha256, whether it was full or which --job names it selected, and per job the
@@ -41,6 +54,7 @@ set -uo pipefail
 PROG="$(basename "$0")"
 ORIG_ARGS="$*"
 MANIFEST=""
+MANIFEST_GIVEN=0
 LOG_DIR=""
 ROOT=""
 DATA_PLANE=0
@@ -53,7 +67,7 @@ die() { echo "$PROG: $*" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --manifest)  MANIFEST="${2:-}"; shift 2 || die "--manifest needs a path" ;;
+    --manifest)  MANIFEST="${2:-}"; MANIFEST_GIVEN=1; shift 2 || die "--manifest needs a path" ;;
     --job)       SELECTED+=("${2:-}"); shift 2 || die "--job needs a name" ;;
     --log-dir)   LOG_DIR="${2:-}"; shift 2 || die "--log-dir needs a path" ;;
     --repo-root) ROOT="${2:-}"; shift 2 || die "--repo-root needs a path" ;;
@@ -61,7 +75,7 @@ while [ $# -gt 0 ]; do
     --no-tree-guard) TREE_GUARD=0; shift ;;
     --base)      BASE="${2:-}"; shift 2 || die "--base needs a ref"; [ -n "$BASE" ] || die "--base needs a ref" ;;
     --list)      LIST_ONLY=1; shift ;;
-    -h|--help)   sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '2,'"$(($(grep -n '^set -uo' "$0" | cut -d: -f1) - 1))"'p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option '$1'" ;;
   esac
 done
@@ -129,6 +143,14 @@ if not isinstance(jobs, list) or not jobs:
 
 global_env = m.get("env") or {}
 global_unset = m.get("unset") or []
+def env_names(value, where):
+    if not isinstance(value, list) or any(
+        not isinstance(x, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x) for x in value
+    ):
+        bail(f"{where} must be an array of variable names")
+    return value
+
+global_allow = env_names(m.get("allowEnv") or [], "top-level `allowEnv`")
 if not isinstance(global_env, dict):
     bail("top-level `env` must be an object")
 if not isinstance(global_unset, list):
@@ -175,11 +197,10 @@ for i, job in enumerate(jobs):
     # `unmeasuredExitCodes`: exit codes a command uses to say "I could not read
     # the thing" (an unreachable API) as distinct from "I read it and it is
     # wrong". Those are NOT-RUN too; every other non-zero exit is still a FAIL.
-    requires_env = job.get("requiresEnv") or []
-    if not isinstance(requires_env, list) or any(
-        not isinstance(x, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", x) for x in requires_env
-    ):
-        bail(f"job {name}: `requiresEnv` must be an array of variable names")
+    requires_env = env_names(job.get("requiresEnv") or [], f"job {name}: `requiresEnv`")
+    # `allowEnv`: names passed from the runner's environment on top of the
+    # built-in allow-list. A variable a job requires is one it must see.
+    allow_env = env_names(job.get("allowEnv") or [], f"job {name}: `allowEnv`")
     unmeasured = job.get("unmeasuredExitCodes") or []
     if not isinstance(unmeasured, list) or any(
         not isinstance(x, int) or isinstance(x, bool) or not 1 <= x <= 255 for x in unmeasured
@@ -237,6 +258,8 @@ for i, job in enumerate(jobs):
         fh.write("".join(x + "\n" for x in mutates))
     with open(os.path.join(d, "without"), "w") as fh:
         fh.write("".join(x + "\n" for x in without))
+    with open(os.path.join(d, "allow"), "w") as fh:
+        fh.write("".join(x + "\n" for x in global_allow + allow_env + requires_env))
     with open(os.path.join(d, "cmds"), "w") as fh:
         fh.write("".join(c + "\n" for c in cmds))
     merged = dict(global_env)
@@ -336,9 +359,52 @@ else
   unset CI_REPLICA_BASE
 fi
 
+# Judged before the first job, not after the last: the merge gate reads the base's
+# manifest, and a full run takes hours.
+if [ -n "$BASE" ] && [ "$MANIFEST_GIVEN" = 0 ] \
+   && git -C "$ROOT" show "$BASE:.claude/ci-replica.json" > "$PLAN/base-manifest" 2>/dev/null; then
+  if ! HEAD_M="$MANIFEST" BASE_M="$PLAN/base-manifest" python3 - <<'CMPPY'
+import json, os, sys
+def load(path):
+    def strip(o): return {k: v for k, v in o.items() if not k.startswith("$")}
+    m = strip(json.load(open(path)))
+    m["jobs"] = [strip(j) for j in m.get("jobs", [])]
+    return m
+try:
+    sys.exit(0 if load(os.environ["HEAD_M"]) == load(os.environ["BASE_M"]) else 1)
+except Exception:
+    sys.exit(1)
+CMPPY
+  then
+    echo "ci-replica: WARNING: this manifest differs from $BASE's. fleet-merge.sh judges the verdict against the base's manifest and will refuse this run, unless only commands/expect* changed and it is given --accept-head-manifest. To gate a merge into $BASE: git -C $ROOT show $BASE:.claude/ci-replica.json > FILE, then re-run with --manifest FILE" >&2
+  fi
+fi
+
+# The caller's variables a job may see. Everything else is dropped: a GitHub
+# runner has none of it. Exact names, plus the families whose members only
+# locate a toolchain or describe the locale.
+job_env_name_allowed() {
+  case "$1" in
+    PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_*|TERM|TMPDIR|XDG_*) return 0 ;;
+    NVM_DIR|ANDROID_*|JAVA_HOME) return 0 ;;
+    NODE_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN|CI_REPLICA_BASE) return 0 ;;
+    FLEET_HOLDER|FLEET_LEASE_REF_PREFIX|FLEET_LEASE_REPO|FLEET_LEASE_TTL|SANDBOX_LEASE_HOLDER) return 0 ;;
+  esac
+  # with-check-lock.sh's knobs, bare or under a repo's envPrefix (MB_CHECK_SLOTS).
+  # LOCK_HELD among them: a job inside a held slot must not queue behind itself.
+  [[ "$1" =~ ^([A-Z0-9]+_)?CHECK_(SLOTS|LOCK_DIR|LOCK_HELD|TIMEOUT|REPORT_SECS|NARROWED_TIMEOUT|IDLE_STALL_SECS|MAX_LOAD|MIN_AVAIL_MB|MEM_WAIT|NEED_MB)$ ]]
+}
+MIRROR_ENV=()
+if [[ "${npm_config_registry:-}" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]]; then
+  MIRROR_ENV=("npm_config_registry=$npm_config_registry")
+  [ -z "${npm_config_replace_registry_host:-}" ] \
+    || MIRROR_ENV+=("npm_config_replace_registry_host=$npm_config_replace_registry_host")
+fi
+
 echo "ci-replica: $MANIFEST"
 echo "            root=$ROOT logs=$LOG_DIR"
 [ -n "$BASE" ] && echo "            base=$BASE (CI_REPLICA_BASE)"
+[ ${#MIRROR_ENV[@]} -gt 0 ] && echo "            npm registry=$npm_config_registry (degraded mirror)"
 echo ""
 
 RESULTS="$PLAN/results"
@@ -389,14 +455,22 @@ while IFS="	" read -r idx name; do
     continue
   fi
 
-  # env -u for each unset, then KEY=VALUE for each set. `env` is what actually
-  # removes a variable from the child: exporting an empty string is a different
-  # thing and several checks cannot tell the difference.
-  # No display, as on a runner: a stuck WSLg session stops headless Chromium
-  # firing requestAnimationFrame, which fails a whole browser suite (#659). A
-  # job that needs one names it in `env`.
-  envargs=("-u" "DISPLAY" "-u" "WAYLAND_DISPLAY")
-  while IFS= read -r k; do [ -n "$k" ] && envargs+=("-u" "$k"); done < "$d/unset"
+  # `env -i`, then the allowed names that are set here, then the manifest's own
+  # KEY=VALUEs, which win. `unset` drops a name from the allowed set; exporting
+  # it empty is a different thing and several checks cannot tell the difference.
+  # No display survives, as on a runner: a stuck WSLg session stops headless
+  # Chromium firing requestAnimationFrame, which fails a whole browser suite
+  # (#659). A job that needs one names it in `env`.
+  envargs=("-i")
+  declare -A manifest_allows=() manifest_unsets=()
+  while IFS= read -r k; do [ -n "$k" ] && manifest_allows["$k"]=1; done < "$d/allow"
+  while IFS= read -r k; do [ -n "$k" ] && manifest_unsets["$k"]=1; done < "$d/unset"
+  while IFS= read -r k; do
+    [ -n "${!k+set}" ] && [ -z "${manifest_unsets[$k]:-}" ] || continue
+    [ -n "${manifest_allows[$k]:-}" ] || job_env_name_allowed "$k" || continue
+    envargs+=("$k=${!k}")
+  done < <(compgen -e)
+  envargs+=("${MIRROR_ENV[@]+"${MIRROR_ENV[@]}"}")
   while IFS= read -r kv; do [ -n "$kv" ] && envargs+=("$kv"); done < "$d/env"
 
   echo "==> $name"

@@ -35,6 +35,10 @@
 # commands the head emptied. The job list still comes from the base, and the
 # published comment records both hashes. Any other change refuses as before.
 #
+# `$`-prefixed keys at the top level and on a job are documentation ci-replica.sh
+# never reads, so they are ignored in both comparisons: a head manifest that
+# differs from the base's only in them runs the same gate and needs no flag.
+#
 # Several --verdict files (full or --job runs, e.g. one machine with /dev/kvm for
 # `native` and another for the rest) authorize together only when:
 #
@@ -114,7 +118,7 @@ set -uo pipefail
 # shellcheck source=bin/lib/fleet-holder.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/fleet-holder.sh"
 
-usage() { sed -n '2,111p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,115p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "fleet-merge: $*" >&2; exit 2; }
 refuse() { echo "fleet-merge: REFUSED — $*" >&2; exit 1; }
 
@@ -298,21 +302,34 @@ fetch_base_manifest() {
 manifest_refusal="the verdict ran a different manifest than $base_ref's $MANIFEST_PATH. The job list comes from the base, not the head: re-run with \`ci-replica.sh --manifest <$MANIFEST_PATH as of $base_ref>\` on the head"
 
 # manifest_accepted <verdict-manifest-sha> — needs fetch_base_manifest run first.
-# True for the base's hash; with --accept-head-manifest also for the head's hash
-# when the head's manifest differs from the base's only in commands/expect*.
-HEAD_MANIFEST_SHA=""
+# True for the base's hash, and for the head's hash when the two manifests differ
+# only in `$`-prefixed documentation keys, or, with --accept-head-manifest, also
+# in commands/expect*. HEAD_MANIFEST_DIFF says which, for the published comment.
+HEAD_MANIFEST_SHA="" HEAD_MANIFEST_DIFF=""
 manifest_accepted() {
   [ "$1" = "$base_manifest_sha" ] && return 0
-  [ "$ACCEPT_HEAD_MANIFEST" = 1 ] || return 1
   local hm why
   hm="$(mktemp)"
   if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$MANIFEST_PATH?ref=$head_sha" > "$hm" 2>/dev/null || [ ! -s "$hm" ]; then
     rm -f "$hm"; return 1
   fi
   if [ "$(sha256sum "$hm" | cut -d' ' -f1)" != "$1" ]; then rm -f "$hm"; return 1; fi
+  # Order-preserving and otherwise exact: only the documentation keys go. A
+  # `$` key inside `env` is not documentation, so nothing nested is dropped.
+  if jq -en --slurpfile b "$base_manifest" --slurpfile h "$hm" '
+      def undoc: with_entries(select(.key | startswith("$") | not));
+      def norm: undoc | .jobs = ((.jobs // []) | map(undoc));
+      ($b | length) == 1 and ($h | length) == 1 and ($b[0] | norm) == ($h[0] | norm)' >/dev/null 2>&1; then
+    rm -f "$hm"
+    HEAD_MANIFEST_SHA="$1"; HEAD_MANIFEST_DIFF="\`\$\`-prefixed documentation keys, which no job reads"
+    echo "fleet-merge: NOTE — verdict ran the HEAD's manifest ($1), whose diff from $base_ref's ($base_manifest_sha) is confined to \$-prefixed documentation keys"
+    return 0
+  fi
+  if [ "$ACCEPT_HEAD_MANIFEST" != 1 ]; then rm -f "$hm"; return 1; fi
   why="$(jq -rn --slurpfile b "$base_manifest" --slurpfile h "$hm" '
-    def norm: {top: del(.jobs),
-               jobs: ((.jobs // []) | map(del(.commands) | with_entries(select(.key | test("^expect") | not)) | del(."$mirrors")) | sort_by(.name))};
+    def undoc: with_entries(select(.key | startswith("$") | not));
+    def norm: {top: (undoc | del(.jobs)),
+               jobs: ((.jobs // []) | map(undoc | del(.commands) | with_entries(select(.key | test("^expect") | not))) | sort_by(.name))};
     def cmds($m): ($m.jobs // []) | map({key: .name, value: ((.commands // []) | length)}) | from_entries;
     ($b[0]) as $base | ($h[0]) as $head
     | if ($base | norm) != ($head | norm) then "the diff touches more than command strings and expect fields (jobs added/removed, or local/notRun/other fields changed)"
@@ -320,7 +337,7 @@ manifest_accepted() {
       else "" end' 2>/dev/null)" || why="the head's manifest is not valid JSON"
   rm -f "$hm"
   [ -z "$why" ] || { MANIFEST_WHY="$why"; return 1; }
-  HEAD_MANIFEST_SHA="$1"
+  HEAD_MANIFEST_SHA="$1"; HEAD_MANIFEST_DIFF="command strings and expect fields (\`--accept-head-manifest\`)"
   echo "fleet-merge: NOTE — verdict ran the HEAD's manifest ($1), whose diff from $base_ref's ($base_manifest_sha) is confined to command strings and expect fields"
   return 0
 }
@@ -498,8 +515,8 @@ verdict_sha256="$(IFS=,; echo "${verdict_hashes[*]}")"
     printf 'Replica verdicts for `%s` (%s files), together the authorization for this merge. Each job'"'"'s result is its latest PASS or FAIL across the files.\n\n' "$head_sha" "${#VERDICTS[@]}"
   fi
   if [ -n "$HEAD_MANIFEST_SHA" ]; then
-    printf 'Manifest: the verdict ran the head'"'"'s `%s` (sha256 `%s`), not %s'"'"'s (sha256 `%s`); the diff is confined to command strings and expect fields (`--accept-head-manifest`). The job list is the base'"'"'s.\n\n' \
-      "$MANIFEST_PATH" "$HEAD_MANIFEST_SHA" "$base_ref" "$base_manifest_sha"
+    printf 'Manifest: the verdict ran the head'"'"'s `%s` (sha256 `%s`), not %s'"'"'s (sha256 `%s`); the diff is confined to %s. The job list is the base'"'"'s.\n\n' \
+      "$MANIFEST_PATH" "$HEAD_MANIFEST_SHA" "$base_ref" "$base_manifest_sha" "$HEAD_MANIFEST_DIFF"
   fi
   printf '| job | result | finished | verdict file | machine |\n|---|---|---|---|---|\n'
   while IFS="	" read -r j r t f m; do
