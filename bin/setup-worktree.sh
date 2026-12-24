@@ -58,7 +58,9 @@
 # `git worktree remove` then needs --force twice and `git worktree prune` skips
 # it, so a generic cleanup cannot delete a live tree mid-build.
 #
-# Idempotent. Exits non-zero, naming the fix, when the tree cannot build.
+# Idempotent. Exits non-zero, naming the fix, when the tree cannot build. Exit 3
+# is a mirrored tree that is primed but needs its own `npm ci`, because its
+# lockfile asks for package versions the main checkout does not have installed.
 set -euo pipefail
 
 # A pre-push hook runs this with GIT_DIR exported for the tree being pushed; left
@@ -699,6 +701,22 @@ if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ "$strategy" = mirror ] \
   && ! grep -qs '^export NODE_AUTH_TOKEN=.' "$HOME/.config/secrets/gmi.env" ${state_dir:+"$state_dir/agent.env"}; then
   warn "no GitHub Packages token in this shell or in ~/.config/secrets/gmi.env — an \`npm ci\` here would silently omit"
   warn "every auth-gated package. Export a NODE_AUTH_TOKEN that can read packages (e.g. in ~/.config/secrets/gmi.env), then start a new shell."
+fi
+
+# A mirrored tree resolves up into the main checkout, so a package this branch's
+# lockfile moved would run at the main checkout's version. That fails as code
+# (missing exports, unstyled pages), so it is not "ready": exit 3 tells a caller
+# the tree is primed but still needs the install named here.
+if [ "$strategy" = mirror ] && [ -f "$target/package-lock.json" ] && [ "$target" != "$main_tree" ]; then
+  unmet_rc=0
+  unmet="$(node "$HERE/lib/unmet-packages.mjs" "$target" "$main_tree")" || unmet_rc=$?
+  if [ "$unmet_rc" = 3 ]; then
+    warn "$(wc -l <<<"$unmet") package(s) resolve at a version this branch's package-lock.json does not ask for, for example:"
+    warn "  $(head -3 <<<"$unmet" | paste -sd';' | sed 's/;/; /g')"
+    warn "$target is NOT READY. Install its own packages:"
+    warn "  (cd $target && ~/.claude/bin/with-check-lock.sh --writer npm ci)"
+    exit 3
+  fi
 fi
 
 say "$target ready ($strategy)."

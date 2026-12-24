@@ -349,6 +349,19 @@ if [ -e "$GIT_DIR_ABS/worktree-bootstrap.log" ] && [ ! -e "$GIT_DIR_ABS/worktree
     || die "worktree-bootstrap has not finished priming $ROOT after ${BOOT_WAIT}s (see $GIT_DIR_ABS/worktree-bootstrap.log); a run now would race its install"
 fi
 
+# A mirrored worktree resolves packages up into the main checkout. One whose
+# lockfile asks for other versions runs every job against the wrong packages, and
+# reports the failures as the code's. Judged from the install, so it clears
+# itself once the tree's own `npm ci` has run.
+MAIN_TREE="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")"
+if [ "$MAIN_TREE" != "$(cd "$ROOT" && pwd -P)" ] && [ -f "$ROOT/package-lock.json" ] \
+  && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("worktree",{}).get("strategy") != "mirror")' "$ROOT/.claude/repo.json" 2>/dev/null; then
+  unmet_rc=0
+  unmet="$(node "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/unmet-packages.mjs" "$ROOT" "$MAIN_TREE")" || unmet_rc=$?
+  [ "$unmet_rc" != 3 ] \
+    || die "$(wc -l <<<"$unmet") package(s) in $ROOT are not at the version its package-lock.json asks for (first: $(head -1 <<<"$unmet")); every job would test the wrong packages. Install them: (cd $ROOT && ~/.claude/bin/with-check-lock.sh --writer npm ci)"
+fi
+
 # A base that does not resolve would make every diff-scoped command fail on
 # `git merge-base`, which reads as a finding about the diff. Refuse it here.
 if [ -n "$BASE" ]; then
