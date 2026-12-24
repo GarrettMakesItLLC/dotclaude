@@ -97,6 +97,64 @@ run '{"version":1,"env":{"A":"global"},"jobs":[
 ]}'
 [ "$RC" = 0 ] && ok "a job-level env value wins over the global one" || bad "override: rc=$RC $OUT"
 
+echo "ci-replica: a job starts from an empty environment plus the allow-list (#686)"
+export CIR_SENTINEL="shell-credential"
+SEES='"commands":["test \"${CIR_SENTINEL-}\" = shell-credential"]'
+HIDDEN='"commands":["test -z \"${CIR_SENTINEL+set}\""]'
+run '{"version":1,"jobs":[{"name":"a",'"$HIDDEN"'}]}'
+[ "$RC" = 0 ] && ok "a job cannot see a variable only the caller's shell exports" || bad "sentinel leaked: rc=$RC $OUT"
+run '{"version":1,"allowEnv":["CIR_SENTINEL"],"jobs":[{"name":"a",'"$SEES"'}]}'
+[ "$RC" = 0 ] && ok "a top-level allowEnv lets it through" || bad "global allowEnv: rc=$RC $OUT"
+run '{"version":1,"jobs":[{"name":"a","allowEnv":["CIR_SENTINEL"],'"$SEES"'},{"name":"b",'"$HIDDEN"'}]}'
+[ "$RC" = 0 ] && ok "a job's allowEnv lets it through to that job alone" || bad "job allowEnv: rc=$RC $OUT"
+run '{"version":1,"jobs":[{"name":"a","requiresEnv":["CIR_SENTINEL"],'"$SEES"'}]}'
+[ "$RC" = 0 ] && ok "requiresEnv implies allowEnv" || bad "requiresEnv not implied: rc=$RC $OUT"
+run '{"version":1,"unset":["CIR_SENTINEL","NODE_AUTH_TOKEN"],"allowEnv":["CIR_SENTINEL"],"jobs":[{"name":"a","commands":["test -z \"${CIR_SENTINEL+set}${NODE_AUTH_TOKEN+set}\""]}]}'
+[ "$RC" = 0 ] && ok "unset wins over both allow-lists" || bad "unset lost: rc=$RC $OUT"
+run '{"version":1,"allowEnv":["CIR_SENTINEL"],"env":{"CIR_SENTINEL":"manifest"},"jobs":[{"name":"a","commands":["test \"$CIR_SENTINEL\" = manifest"]}]}'
+[ "$RC" = 0 ] && ok "the manifest's own value wins over an allowed ambient one" || bad "ambient beat env: rc=$RC $OUT"
+echo 'export CIR_SENTINEL=from-profile' > "$TMP/profile"
+BASH_ENV="$TMP/profile" run '{"version":1,"jobs":[{"name":"a",'"$HIDDEN"'}]}'
+[ "$RC" = 0 ] && ok "BASH_ENV does not re-source a profile into a job" || bad "profile re-sourced: rc=$RC $OUT"
+# shellcheck disable=SC2016  # expanded by the job's shell
+NODE_AUTH_TOKEN=n GH_TOKEN=g GITHUB_TOKEN=h ANDROID_HOME=/a JAVA_HOME=/j NVM_DIR=/n LC_ALL=C XDG_CACHE_HOME=/x \
+  CHECK_SLOTS=1 MB_CHECK_LOCK_HELD=1 FLEET_HOLDER=f SANDBOX_LEASE_HOLDER=s \
+  run '{"version":1,"jobs":[{"name":"a","commands":["test -n \"$PATH\" && test -n \"$HOME\"","test \"$NODE_AUTH_TOKEN$GH_TOKEN$GITHUB_TOKEN$ANDROID_HOME$JAVA_HOME$NVM_DIR$LC_ALL$XDG_CACHE_HOME\" = ngh/a/j/nC/x","test \"$CHECK_SLOTS$MB_CHECK_LOCK_HELD$FLEET_HOLDER$SANDBOX_LEASE_HOLDER\" = 11fs"]}]}'
+[ "$RC" = 0 ] && ok "toolchain, package-token, lock and lease variables pass" || bad "allow-list: rc=$RC $OUT"
+cir_leak() { :; }; export -f cir_leak
+run '{"version":1,"jobs":[{"name":"a","commands":["! type cir_leak 2>/dev/null","test \"$(env | grep -c BASH_FUNC_)\" = 0"]}]}'
+[ "$RC" = 0 ] && ok "a job cannot see an exported shell function" || bad "function leaked: rc=$RC $OUT"
+unset -f cir_leak
+
+# Allowed values are secrets, and argv is world-readable: every program the
+# runner starts by name logs its arguments, and no value may be in the log.
+ARGV="$TMP/argv.log"; mkdir -p "$TMP/spy"
+for tool in env bash python3 git; do
+  real="$(command -v "$tool")"
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s" "$@" >>"%s"\nexec "%s" "$@"\n' "$tool" "$ARGV" "$real" > "$TMP/spy/$tool"
+  chmod +x "$TMP/spy/$tool"
+done
+# shellcheck disable=SC2016  # expanded by the job's shell
+PATH="$TMP/spy:$PATH" NODE_AUTH_TOKEN=argv-spy-token GH_TOKEN=argv-spy-gh \
+  run '{"version":1,"allowEnv":["CIR_SENTINEL"],"env":{"PLAIN":"manifest-value"},"jobs":[{"name":"a","commands":["test \"$CIR_SENTINEL$NODE_AUTH_TOKEN$GH_TOKEN\" = shell-credentialargv-spy-tokenargv-spy-gh"]}]}'
+[ "$RC" = 0 ] && grep -qx 'PLAIN=manifest-value' "$ARGV" && grep -qx bash "$ARGV" \
+  && ok "allowed values reach the job, and the spy sees the runner's argv" || bad "argv spy: rc=$RC $OUT"
+# The job's own command names shell-credentialargv-spy-…; that line is the manifest's.
+! grep -vF 'test "$CIR_SENTINEL' "$ARGV" | grep -E 'shell-credential|argv-spy' >/dev/null \
+  && ok "no allowed value appears in any argv the runner builds" || bad "a value reached argv: $(grep -nE 'shell-credential|argv-spy' "$ARGV")"
+MB_CHECK_ISSUE_TOKEN=x CHECK_SLOTS_KEY=x run '{"version":1,"jobs":[{"name":"a","commands":["test -z \"${MB_CHECK_ISSUE_TOKEN+set}${CHECK_SLOTS_KEY+set}\""]}]}'
+[ "$RC" = 0 ] && ok "a name that only resembles a lock knob does not" || bad "lock pattern too wide: rc=$RC $OUT"
+unset CIR_SENTINEL
+
+echo "ci-replica: npm routed at the degraded mirror reaches the jobs; any other registry does not (#684)"
+MIRJOB='{"version":1,"jobs":[{"name":"a","commands":["test \"${npm_config_registry-}|${npm_config_replace_registry_host-}\" = \"WANT\""]}]}'
+npm_config_registry=http://127.0.0.1:4873/ npm_config_replace_registry_host=always run "${MIRJOB/WANT/http://127.0.0.1:4873/|always}"
+[ "$RC" = 0 ] && grep -q 'npm registry=http://127.0.0.1:4873/' <<<"$OUT" && ok "the mirror passes, and the header names it" || bad "mirror env: rc=$RC $OUT"
+npm_config_registry=https://registry.example.com/ npm_config_replace_registry_host=always run "${MIRJOB/WANT/|}"
+[ "$RC" = 0 ] && ok "a remote registry is dropped" || bad "remote registry leaked: rc=$RC $OUT"
+npm_config_registry=http://127.0.0.1:4873.example.com/ run "${MIRJOB/WANT/|}"
+[ "$RC" = 0 ] && ok "a host that only starts like loopback is dropped" || bad "lookalike host leaked: rc=$RC $OUT"
+
 echo "ci-replica: logs"
 run '{"version":1,"jobs":[{"name":"logged","commands":["echo marker-in-log"]}]}'
 [ -f "$TMP/logs/logged.log" ] && ok "a per-job log is written" || bad "no log file"
@@ -170,6 +228,8 @@ for bad_manifest in \
   '{"version":1,"jobs":[{"name":"a","needsDataPlane":true,"commands":["true"]}]}' \
   '{"version":1,"jobs":[{"name":"a","commands":[]}]}' \
   '{"version":1,"jobs":[{"name":"a","requiresEnv":["not a name"],"commands":["true"]}]}' \
+  '{"version":1,"jobs":[{"name":"a","allowEnv":["not a name"],"commands":["true"]}]}' \
+  '{"version":1,"allowEnv":"PATH","jobs":[{"name":"a","commands":["true"]}]}' \
   '{"version":1,"jobs":[{"name":"a","unmeasuredExitCodes":[0],"commands":["true"]}]}' \
   'not json at all'
 do
@@ -260,7 +320,7 @@ git -C "$ROOT" status --porcelain >/dev/null || bad "fixture index not restored"
 echo "ci-replica: --base reaches every job as CI_REPLICA_BASE"
 # The repo needs a commit for --base to resolve against.
 git -C "$ROOT" -c user.email=t@t -c user.name=t commit --quiet --allow-empty -m base >/dev/null 2>&1
-BASEJOB='{"version":1,"jobs":[{"name":"base","commands":["test \"${CI_REPLICA_BASE-unset}\" = \"$EXPECT_BASE\""]}]}'
+BASEJOB='{"version":1,"allowEnv":["EXPECT_BASE"],"jobs":[{"name":"base","commands":["test \"${CI_REPLICA_BASE-unset}\" = \"$EXPECT_BASE\""]}]}'
 EXPECT_BASE="unset" run "$BASEJOB"
 [ "$RC" = 0 ] && ok "without --base, CI_REPLICA_BASE is not set" || bad "leaked a base: rc=$RC $OUT"
 # An outer replica run with --base exports it to the job that runs this one
@@ -277,6 +337,19 @@ run "$BASEJOB" --base no-such-ref
 # The empty-range refusal a manifest pairs with it: HEAD..HEAD scans nothing.
 run '{"version":1,"jobs":[{"name":"scan","commands":["n=$(git rev-list --count \"$(git merge-base \"${CI_REPLICA_BASE:-HEAD~0}\" HEAD)..HEAD\"); [ \"$n\" -gt 0 ]"]}]}' --base HEAD
 [ "$RC" = 1 ] && ok "a manifest's empty-range refusal fails the job on a base equal to HEAD" || bad "empty range passed: rc=$RC $OUT"
+
+echo "ci-replica: --base warns before the run when the base's manifest would refuse the verdict (#685)"
+printf '%s' '{"version":1,"$n":"old","jobs":[{"name":"a","$m":"old","commands":["true"]}]}' > "$ROOT/.claude/ci-replica.json"
+git -C "$ROOT" add .claude/ci-replica.json
+git -C "$ROOT" -c user.email=t@t -c user.name=t commit --quiet -m manifest
+run '{"version":1,"$n":"new","jobs":[{"name":"a","$m":"new","commands":["true"]}]}' --base HEAD
+[ "$RC" = 0 ] && ! grep -q "differs from HEAD's" <<<"$OUT" && ok "a note-only difference is silent" || bad "note-only warned: rc=$RC $OUT"
+run '{"version":1,"jobs":[{"name":"a","commands":["true"],"budgetSeconds":9}]}' --base HEAD
+grep -q "differs from HEAD's" <<<"$OUT" && ok "any other difference is called out" || bad "no warning: $OUT"
+[ "$(grep -n "differs from HEAD's" <<<"$OUT" | cut -d: -f1)" -lt "$(grep -n '==> a' <<<"$OUT" | cut -d: -f1)" ] && ok "before the first job runs" || bad "warned late: $OUT"
+cp "$ROOT/.claude/ci-replica.json" "$TMP/given.json"
+run '{"version":1,"jobs":[{"name":"a","commands":["true"]}]}' --base HEAD --manifest "$TMP/given.json"
+! grep -q "differs from HEAD's" <<<"$OUT" && ok "an explicit --manifest is the caller's choice" || bad "warned on --manifest: $OUT"
 
 echo "ci-replica: one run per worktree"
 # A run that blocks until released holds the lock; a second run on the same

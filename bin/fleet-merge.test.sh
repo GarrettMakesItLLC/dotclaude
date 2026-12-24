@@ -158,6 +158,28 @@ headm '{"version":1,"jobs":[{"name":"lint","commands":["x"]},{"name":"unit","com
 [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "a job added by the head refuses" || bad "added: rc=$RC $OUT"
 headm '{"version":1,"jobs":[{"name":"lint","commands":["x"]},{"name":"unit","commands":[]},{"name":"ios","local":false,"localReason":"mac","commands":[]}]}'; run --accept-head-manifest
 [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && grep -q 'emptied' <<<"$OUT" && ok "a job whose commands the head emptied refuses" || bad "emptied: rc=$RC $OUT"
+# `$` keys are documentation no job reads (#679, #685).
+NOTED='{"version":1,"$notes":"new prose","jobs":[{"name":"lint","$mirrors":"m","commands":["grep -q OLD x"],"expect":"OLD"},{"name":"unit","$note":"n","commands":["npm test"]},{"name":"ios","local":false,"localReason":"mac","commands":[]}]}'
+headm "$NOTED"; run
+[ "$RC" = 0 ] && grep -q 'confined to $-prefixed documentation keys' <<<"$OUT" && ok "a note-only diff authorizes without the flag" || bad "note-only: rc=$RC $OUT"
+grep -q "$HEAD_MSHA" "$TMP/comment.json" && grep -q "$BASE_MSHA" "$TMP/comment.json" && grep -q 'documentation keys' "$TMP/comment.json" \
+  && ok "the published comment records both hashes and why" || bad "note-only comment: $(cat "$TMP/comment.json")"
+headm "$NOTED"; run --accept-head-manifest
+[ "$RC" = 0 ] && ok "and with it" || bad "note-only with flag: rc=$RC $OUT"
+headm "$(jq -c '.jobs[0].commands=["grep -q NEW x"]' <<<"$NOTED")"; run --accept-head-manifest
+[ "$RC" = 0 ] && ok "notes plus a command change authorize with the flag" || bad "note+cmd: rc=$RC $OUT"
+# Each of these also changes a note, which must not carry the rest through.
+for case in '.jobs[0].commands=["true"]|commands' '.jobs[1].local=false|local' '.env={"A":"1"}|top-level env' \
+            '.jobs[0].env={"A":"1"}|job env' '.jobs[0].env={"$A":"1"}|$-key inside env' '.unset=["A"]|unset' '.allowEnv=["A"]|allowEnv' \
+            '.jobs[1].unmeasuredExitCodes=[1]|unmeasuredExitCodes' \
+            '.jobs|=.[1:]|removed job' '.jobs+=[{"name":"x","commands":["true"]}]|added job' '.jobs|=reverse|job order'; do
+  headm "$(jq -c "${case%|*}" <<<"$NOTED")"; run
+  [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "without the flag, a ${case##*|} change still refuses" || bad "${case##*|}: rc=$RC $OUT"
+done
+for case in '.jobs[1].local=false|local' '.env={"A":"1"}|top-level env' '.jobs[0].env={"A":"1"}|job env' '.allowEnv=["A"]|allowEnv' '.jobs|=.[1:]|removed job'; do
+  headm "$(jq -c "${case%|*}" <<<"$NOTED")"; run --accept-head-manifest
+  [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "with the flag, a ${case##*|} change still refuses" || bad "flag ${case##*|}: rc=$RC $OUT"
+done
 headm "$CMD_ONLY"; verdict '.manifestSha256="deadbeef"'; run --accept-head-manifest
 [ "$RC" = 1 ] && [ "$(writes)" = 0 ] && ok "a verdict hash matching neither manifest refuses even with the flag" || bad "neither: rc=$RC $OUT"
 printf '%s' "$MANIFEST" > "$TMP/manifest"; rm -f "$TMP/manifest-head"

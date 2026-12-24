@@ -45,7 +45,7 @@ once, merged once.
    jobs were split across machines. One verdict must come from a full run (no `--job`); a lone `--job`
    verdict refuses and names the local jobs it leaves uncovered. Several verdicts authorize together
    only when every one is for the PR's current head and measured a clean tree, all ran the same
-   manifest and it is the base branch's (read from GitHub at merge time), and between them every job
+   manifest and it is the base branch's (read from GitHub at merge time; `$`-prefixed notes are ignored), and between them every job
    the base manifest runs locally has an effective result of PASS. A job's effective result is its
    latest PASS or FAIL row across the files, by the row's finish time, FAIL winning a tie: a later
    FAIL overrides an earlier PASS and refuses, a later PASS clears an earlier FAIL. NOT-RUN rows never
