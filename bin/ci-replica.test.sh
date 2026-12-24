@@ -396,6 +396,23 @@ OUT="$(CI_REPLICA_BOOTSTRAP_WAIT=30 "$CIR" --repo-root "$ROOT" --log-dir "$TMP/l
   && ok "a run waits for the bootstrap, then proceeds" || bad "did not wait then run: rc=$RC $OUT"
 rm -f "$ROOT/.git/worktree-bootstrap.log" "$ROOT/.git/worktree-bootstrap.rc"
 
+echo "ci-replica: refuses a mirrored worktree on the wrong package versions (#699)"
+MR="$TMP/mirror-main"; git init -q -b main "$MR"
+mkdir -p "$MR/.claude" "$MR/node_modules/bar"
+echo '{"worktree":{"strategy":"mirror"}}' >"$MR/.claude/repo.json"
+echo '{"version":1,"jobs":[{"name":"a","commands":["true"]}]}' >"$MR/.claude/ci-replica.json"
+echo node_modules >"$MR/.gitignore"
+echo '{"lockfileVersion":3,"packages":{"node_modules/bar":{"version":"2.0.0"}}}' >"$MR/package-lock.json"
+echo '{"name":"bar","version":"1.0.0"}' >"$MR/node_modules/bar/package.json"
+git -C "$MR" add . && git -C "$MR" -c user.name=t -c user.email=t@t commit -q -m init
+git -C "$MR" worktree add -q "$TMP/mirror-wt" -b wt
+OUT="$("$CIR" --repo-root "$TMP/mirror-wt" --log-dir "$TMP/logs-mir" 2>&1)"; RC=$?
+[ "$RC" = 2 ] && grep -q "node_modules/bar wants 2.0.0, has 1.0.0" <<<"$OUT" && grep -q "npm ci" <<<"$OUT" \
+  && ok "refused before the first job, naming the install" || bad "ran on wrong packages: rc=$RC $OUT"
+mkdir -p "$TMP/mirror-wt/node_modules/bar"; echo '{"name":"bar","version":"2.0.0"}' >"$TMP/mirror-wt/node_modules/bar/package.json"
+OUT="$("$CIR" --repo-root "$TMP/mirror-wt" --log-dir "$TMP/logs-mir2" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && ok "runs once the tree has its own install" || bad "still refused: rc=$RC $OUT"
+
 echo "ci-replica: a command that reads stdin cannot truncate the job list"
 run '{"version":1,"jobs":[
   {"name":"eats-stdin","commands":["cat >/dev/null","false"]},

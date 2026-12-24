@@ -239,7 +239,7 @@ prime_one() {
 
   messages="${messages}dotclaude worktree-bootstrap: priming $target in the background with $script.
 Log: $log
-Done when: $rc_file exists and reads 0. Until then, do not trust a typecheck, lint or test result from that worktree.
+Done when: $rc_file exists and reads 0. Until then, do not trust a typecheck, lint or test result from that worktree. A 3 means it needs its own npm ci; the log ends with the command.
 "
   return 0
 }

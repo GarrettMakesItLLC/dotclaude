@@ -178,6 +178,24 @@ run "$V"
 run --check "$V"
 [ "$RC" = 0 ] && ok "--check passes, checkSteps ran" || bad "--check rc=$RC $OUT"
 
+# A branch whose lockfile moved a package is primed, not ready (#699).
+mkdir -p "$M/node_modules/bar"
+echo '{ "name": "bar", "version": "1.0.0" }' >"$M/node_modules/bar/package.json"
+UL="$V/package-lock.json"; cp "$UL" "$TMP/ul.bak"
+echo '{ "lockfileVersion": 3, "packages": { "apps/web/node_modules/foo": { "version": "1.0.0" }, "node_modules/bar": { "version": "2.0.0" }, "node_modules/opt": { "version": "1.0.0", "optional": true } } }' >"$UL"
+run "$V"
+[ "$RC" = 3 ] && grep -q 'NOT READY' <<<"$OUT" && grep -q 'node_modules/bar wants 2.0.0, has 1.0.0' <<<"$OUT" && ! grep -q 'node_modules/opt wants' <<<"$OUT" && ! grep -q ' ready (mirror)' <<<"$OUT" \
+  && ok "a moved package with no install of its own exits 3, NOT READY" || bad "moved package: rc=$RC $OUT"
+mkdir -p "$V/node_modules/bar"
+echo '{ "name": "bar", "version": "2.0.0" }' >"$V/node_modules/bar/package.json"
+run "$V"
+[ "$RC" = 0 ] && grep -q ' ready (mirror)' <<<"$OUT" && ok "it is ready once its own install has the version" || bad "after install: rc=$RC $OUT"
+cp "$TMP/ul.bak" "$UL"; rm -rf "$M/node_modules/bar" "$V/node_modules/bar"
+
+# The main tree takes an update and installs it; the branch has merged the same lockfile.
+echo '{ "lockfileVersion": 3, "packages": { "apps/web/node_modules/foo": { "version": "2.0.0" } } }' >"$M/package-lock.json"
+git -C "$M" commit -q -am 'foo 2' && git -C "$V" merge -q --ff-only main
+sleep 1; touch "$M/node_modules/.package-lock.json"
 echo '{ "name": "foo", "version": "2.0.0" }' >"$M/apps/web/node_modules/foo/package.json"
 echo 'x' >"$M/apps/web/node_modules/foo/new.js"
 run --check "$V"

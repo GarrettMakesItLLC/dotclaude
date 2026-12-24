@@ -63,6 +63,9 @@ in the environment overrides discovery (the self-tests use it).
 | `postSteps` | commands | Run last, in the worktree, with the step environment below exported. |
 | `checkSteps` | commands | Run by `--check`, with the same environment. |
 
+A mirrored worktree whose `package-lock.json` asks for package versions the main checkout does not
+have installed exits 3, NOT READY, with the `npm ci` to run. `bin/ci-replica.sh` refuses such a tree.
+
 The step environment, for a repo's own mirror step (MuscleBuddy's
 `bin/worktree-tailwind-sources.sh`):
 
