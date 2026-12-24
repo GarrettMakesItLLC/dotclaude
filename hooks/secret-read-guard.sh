@@ -81,11 +81,13 @@ block() {
 }
 
 err="$(mktemp 2>/dev/null || echo /tmp/secret-read-guard-err.$$)"
-verdict="$(INPUT_JSON="$input" python3 - <<'PYEOF' 2>"$err"
+# The payload arrives on fd 3: one environment variable is capped at 128 KB, and
+# past that the exec fails before anything is judged.
+verdict="$(python3 - 3<<<"$input" <<'PYEOF' 2>"$err"
 import json, os, re, shlex, sys
 
 try:
-    obj = json.loads(os.environ.get("INPUT_JSON", ""))
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 

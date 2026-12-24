@@ -361,6 +361,15 @@ elif [ "$upload_post_reg" = helper ]; then
   fi
 fi
 
+# The Playwright MCP launches one exact Chromium build per release, so a release
+# that moved on leaves every browser tool failing until that build is installed.
+# Exit 2 is "cannot tell" (no such MCP, or npx has not fetched it): no line.
+pw_out="$("$HERE/playwright-mcp-browser.sh" 2>/dev/null)"
+case $? in
+  0) ok "Playwright MCP: $pw_out" ;;
+  1) warn "Playwright MCP cannot launch a browser: $(sed -n 1p <<<"$pw_out")" "\`$(tail -n 1 <<<"$pw_out")\`" ;;
+esac
+
 hooks_path="$(git config core.hooksPath 2>/dev/null || true)"
 hooks_rel="$(hooks_path_relative_fix "$ROOT" "$main_tree")"
 if [ -n "$hooks_rel" ]; then

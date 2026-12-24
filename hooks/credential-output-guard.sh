@@ -86,11 +86,13 @@ set -uo pipefail
 command -v python3 >/dev/null 2>&1 || { printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' "⚠️  dotclaude credential-output-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)." "⚠️  dotclaude credential-output-guard: DISABLED — python3 is not installed, so nothing was checked (bin/doctor.sh lists the prerequisites)."; exit 0; }
 
 input="$(cat)"
-INPUT_JSON="$input" python3 - <<'PY' 2>/dev/null
+# The payload arrives on fd 3: one environment variable is capped at 128 KB, and
+# past that the exec fails before anything is judged.
+python3 - 3<<<"$input" <<'PY' 2>/dev/null
 import base64, glob, json, os, re, sys
 
 try:
-    obj = json.loads(os.environ.get("INPUT_JSON", ""))
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 tool = obj.get("tool_name") or ""

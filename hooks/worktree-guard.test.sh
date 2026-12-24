@@ -169,6 +169,30 @@ check 2 Bash command "sed -i 's/a/b/' /tmp/ok.ts $CONV/src/existing.ts"
 check 2 Bash command "cp /tmp/whatever.ts $CONV/src/copied.ts"
 check 2 Bash command "mv /tmp/whatever.ts $CONV/src/moved.ts"
 check 2 Bash command "some-generator | tee $CONV/src/teed.ts"
+# A redirection is not the destination (#692), and does not hide it.
+(
+  cd "$CONV" || exit 1
+  check 0 Bash command "mv /tmp/a.ts /tmp/b.ts 2>/dev/null"
+  check 0 Bash command "mv src/existing.ts /tmp/b.ts 2>/dev/null"
+  check 0 Bash command "cp /tmp/a /tmp/b >/dev/null 2>&1"
+  check 0 Bash command "cp /tmp/a /tmp/b &>/dev/null"
+  check 0 Bash command "sed -i s/a/b/ /tmp/f.ts 2>/dev/null"
+  check 0 Bash command "tee /tmp/f.md <<'EOF'
+text
+EOF"
+  check 0 Bash command "cd $CONV/.worktrees/wt && mv a.ts b.ts 2>/dev/null"
+  check 2 Bash command "mv a.ts b.ts 2>/dev/null"
+  check 2 Bash command "mv /tmp/a.ts src/b.ts 2> /dev/null"
+  check 2 Bash command "cp /tmp/a $CONV/src/b.ts > /dev/null 2>&1"
+  check 2 Bash command "tee src/f.md > /dev/null <<'EOF'
+text
+EOF"
+  check 2 Bash command "mv /tmp/a /tmp/b 2>src/err.log"
+  check 2 Bash command "mv /tmp/a /tmp/b &> src/err.log"
+  check 2 Bash command "cp /tmp/a 'src/2>/dev/null'"
+  check 2 Bash command "sed -i s/a/b/ src/existing.ts 2>/dev/null"
+  exit 0
+) || fail=1
 
 # Should ALLOW — an arrow is not a redirect, and a `#` comment is prose (#289,
 # #271, #258). Each of these blocked on a bare word taken from an arrow's

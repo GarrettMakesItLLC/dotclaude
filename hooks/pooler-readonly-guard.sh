@@ -41,7 +41,7 @@ input="$(cat)"
 # hold what this hook acts on. A superset test, never a verdict: a payload with a
 # \u escape bypasses it, and DOTCLAUDE_NO_PREFILTER=1 turns it off (hooks/prefilter.test.sh).
 if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
-  printf '%s' "$input" | grep -qiE 'read[_ -]only|read%5fonly|\\u' || exit 0
+  grep -qiE 'read[_ -]only|read%5fonly|\\u' <<<"$input" || exit 0
 fi
 command_str="$(printf '%s' "$input" | python3 -c '
 import json, sys
@@ -53,7 +53,7 @@ except Exception:
 [ -n "$command_str" ] || exit 0
 
 # Cheap exit for the overwhelming majority of commands.
-printf '%s' "$command_str" | grep -qiE 'read[_ -]only|read%5fonly' || exit 0
+grep -qiE 'read[_ -]only|read%5fonly' <<<"$command_str" || exit 0
 
 # A heredoc body is blanked unless its opener names a SQL client, which runs
 # it. If the scrub itself fails, judge the whole command.
@@ -99,31 +99,31 @@ done < <(printf '%s\n' "$norm" | grep -oE "set_config[[:space:]]*\([[:space:]]*[
 # ALTER ROLE/USER/DATABASE … SET … read_only persists into every new session,
 # pooled ones included, so no connection makes it safe.
 persistent=0
-if printf '%s' "$norm" | grep -qE 'alter[[:space:]]+(role|user|database)[^;]*[[:space:]]set[[:space:]]+["]?(default[_-])?transaction[_-]read[_-]only["]?[[:space:]]*(=|to)[[:space:]]*[\\'\''"]*(on|t|tr|tru|true|y|ye|yes|1)\b'; then
+if grep -qE 'alter[[:space:]]+(role|user|database)[^;]*[[:space:]]set[[:space:]]+["]?(default[_-])?transaction[_-]read[_-]only["]?[[:space:]]*(=|to)[[:space:]]*[\\'\''"]*(on|t|tr|tru|true|y|ye|yes|1)\b' <<<"$norm"; then
   persistent=1
   sets_session_readonly=1
 fi
 
-if printf '%s' "$norm" | grep -qE 'session[[:space:]]+characteristics[[:space:]]+as[[:space:]]+transaction[^;'\''"]*read[[:space:]]+only'; then
+if grep -qE 'session[[:space:]]+characteristics[[:space:]]+as[[:space:]]+transaction[^;'\''"]*read[[:space:]]+only' <<<"$norm"; then
   sets_session_readonly=1
 fi
 
 ((sets_session_readonly)) || exit 0
 
 names_direct=0
-printf '%s' "$lc" | grep -qE '\$\{?[a-z0-9_]*direct_url\b|:5432([^0-9]|$)' && names_direct=1
+grep -qE '\$\{?[a-z0-9_]*direct_url\b|:5432([^0-9]|$)' <<<"$lc" && names_direct=1
 
 names_pooler=0
-printf '%s' "$lc" | grep -qE ':6543|pgbouncer|pooler|port%3d6543' && names_pooler=1
+grep -qE ':6543|pgbouncer|pooler|port%3d6543' <<<"$lc" && names_pooler=1
 
 # Every `$NAME` that is not a direct URL, every command substitution, and every
 # sourced file is a target this hook cannot see into.
 names_opaque=0
-if printf '%s' "$lc" | grep -oE '\$\{?[a-z_][a-z0-9_]*' | tr -d '${' \
-     | grep -qvE '^([a-z0-9_]*direct_url|[0-9]|pgoptions)$'; then
+var_names="$(grep -oE '\$\{?[a-z_][a-z0-9_]*' <<<"$lc" | tr -d '${')"
+if [ -n "$var_names" ] && grep -qvE '^([a-z0-9_]*direct_url|[0-9]|pgoptions)$' <<<"$var_names"; then
   names_opaque=1
 fi
-printf '%s' "$lc" | grep -qE '\$\(|`|(^|[;&|[:space:]])(source|\.)[[:space:]]' && names_opaque=1
+grep -qE '\$\(|`|(^|[;&|[:space:]])(source|\.)[[:space:]]' <<<"$lc" && names_opaque=1
 
 if ((names_direct)) && ! ((names_pooler)) && ! ((names_opaque)) && ! ((persistent)); then
   exit 0

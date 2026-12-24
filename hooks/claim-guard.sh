@@ -130,7 +130,7 @@ slug="${url#*github.com}"
 slug="${slug#:}"
 slug="${slug#/}"
 slug="${slug%.git}"
-printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || exit 0
+grep -Eq '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' <<<"$slug" || exit 0
 
 # Cached positive answer within the TTL (CLAIM_GUARD_TTL_MIN, default 30) -> allow without touching the network.
 cache_dir="${CLAIM_GUARD_CACHE_DIR:-${TMPDIR:-/tmp}/claude-claim-guard-$(id -u)}"

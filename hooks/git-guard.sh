@@ -64,6 +64,10 @@ fi
 
 [ -z "$cmd" ] && exit 0
 
+# Every yes/no match below reads a here-string, never `printf … | grep -q`: grep
+# exits at its first match, printf then dies on the closed pipe once the text is
+# longer than the pipe holds, and pipefail turns that match into "no match".
+
 block() {
   echo "⛔ dotclaude git-guard blocked this command." >&2
   echo "Reason: $1" >&2
@@ -137,7 +141,7 @@ escape() {
 # (quote chars are stripped, not the whole span) — rare, and recoverable with
 # the ! prefix; blocking an accidental home/root wipe is worth that.
 nq="$(printf '%s' "$cmd" | tr -d "\"'")"
-if printf '%s' "$nq" | grep -Eq '(^|[^[:alnum:]_./-])rm[[:space:]]+((-[a-zA-Z]+|--[a-z-]+|--)[[:space:]]+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)([[:space:]]+(-[a-zA-Z]+|--[a-z-]+|--))*[[:space:]]+(/([[:space:]]|$|\*)|/(root|usr|etc|var|bin|sbin|lib|lib64|opt|boot|sys|proc|dev)([[:space:]/]|$)|/(home|Users)(/[^/[:space:]]+(/[^/[:space:]]+)?)?(/\*)?/?([[:space:]]|$)|~([[:space:]/*]|$)|\$\{?HOME\}?([[:space:]/*]|$)|\.\.([[:space:]/]|$))'; then
+if grep -Eq '(^|[^[:alnum:]_./-])rm[[:space:]]+((-[a-zA-Z]+|--[a-z-]+|--)[[:space:]]+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)([[:space:]]+(-[a-zA-Z]+|--[a-z-]+|--))*[[:space:]]+(/([[:space:]]|$|\*)|/(root|usr|etc|var|bin|sbin|lib|lib64|opt|boot|sys|proc|dev)([[:space:]/]|$)|/(home|Users)(/[^/[:space:]]+(/[^/[:space:]]+)?)?(/\*)?/?([[:space:]]|$)|~([[:space:]/*]|$)|\$\{?HOME\}?([[:space:]/*]|$)|\.\.([[:space:]/]|$))' <<<"$nq"; then
   block "recursive delete targeting a root / home / system / parent path. Delete specific project subpaths (relative, or under /tmp) explicitly instead."
 fi
 
@@ -145,7 +149,7 @@ fi
 # copy, not the message-scrubbed one: `bash -c "git checkout -- f"` and
 # `eval "git checkout -- f"` carry the whole invocation inside quotes, and
 # rules 1-4 still match only against $scrubbed.
-printf '%s' "$nq" | grep -Eq '(^|[^[:alnum:]_./-])git([[:space:]]|$)' || exit 0
+grep -Eq '(^|[^[:alnum:]_./-])git([[:space:]]|$)' <<<"$nq" || exit 0
 
 # 1) Never bypass git hooks: --no-verify, commit -n, or -c core.hooksPath=...
 #
@@ -166,8 +170,8 @@ printf '%s' "$nq" | grep -Eq '(^|[^[:alnum:]_./-])git([[:space:]]|$)' || exit 0
 no_verify_re='--no-v(e(r(i(f(y)?)?)?)?)?([[:space:]=]|$)'
 nq_push_args="$(printf '%s' "$nq" \
   | perl -0777 -ne 'while (/git\s+(?:-[^\s]+\s+)*push((?:(?!\s*(?:;|&&|\|\||\||\n)).)*)/gs) { print "$1\n" }')"
-if printf '%s' "$scrubbed" | grep -Eq -- "$no_verify_re" \
-   || printf '%s' "$nq_push_args" | grep -Eq -- "(^|[[:space:]])$no_verify_re"; then
+if grep -Eq -- "$no_verify_re" <<<"$scrubbed" \
+   || grep -Eq -- "(^|[[:space:]])$no_verify_re" <<<"$nq_push_args"; then
   if escape GIT_GUARD_HOOK_PROVEN_KILLED '--no-v|git\s+(?:-[^\s]+\s+)*push\b'; then
     echo "⚠️  dotclaude git-guard: allowing git --no-verify — GIT_GUARD_HOOK_PROVEN_KILLED is set." >&2
     echo "   This bypasses commit hooks. Only legitimate when the hook was proven OOM-killed" >&2
@@ -176,7 +180,7 @@ if printf '%s' "$scrubbed" | grep -Eq -- "$no_verify_re" \
     block "git --no-verify is forbidden. Fix the failing hook (gitleaks/lint/typecheck) and commit normally — then make a NEW commit. If the push's slow pre-push hook is what keeps dropping the connection (exit 141, ref unmoved), use ~/dotclaude/bin/git-push.sh: it runs the hook first, then pushes with the connection open only for the transfer, and verifies the ref landed. If the hook was OOM-killed by unrelated swarm contention (exit 137, or 'dmesg | grep -i \"killed process\"' names it) rather than finding a real problem, prefix that one git command with GIT_GUARD_HOOK_PROVEN_KILLED=1 (\`GIT_GUARD_HOOK_PROVEN_KILLED=1 git …\`, after any \`cd … &&\`)."
   fi
 fi
-if printf '%s' "$scrubbed" | grep -Eiq -- '-c[[:space:]=]*core\.hookspath'; then
+if grep -Eiq -- '-c[[:space:]=]*core\.hookspath' <<<"$scrubbed"; then
   block "git -c core.hooksPath=... disables hooks (same effect as --no-verify). Forbidden — fix the hook and retry."
 fi
 # (push -n is --dry-run, harmless — only commit's -n means --no-verify.)
@@ -186,7 +190,7 @@ fi
 commit_args="$(printf '%s' "$scrubbed" \
   | perl -0777 -ne 'while (/git\s+commit((?:(?!\s*(?:;|&&|\|\||\||\n)).)*)/gs) { print "$1\n" }')"
 if [ -n "$commit_args" ] \
-   && printf '%s' "$commit_args" | grep -Eq '(^|[[:space:]])-[a-zA-Z]*n[a-zA-Z]*([[:space:]]|$)'; then
+   && grep -Eq '(^|[[:space:]])-[a-zA-Z]*n[a-zA-Z]*([[:space:]]|$)' <<<"$commit_args"; then
   if escape GIT_GUARD_HOOK_PROVEN_KILLED 'git\s+commit\b.*\s-[a-zA-Z]*n[a-zA-Z]*(\s|$)'; then
     echo "⚠️  dotclaude git-guard: allowing git commit -n — GIT_GUARD_HOOK_PROVEN_KILLED is set." >&2
     echo "   This bypasses commit hooks. Only legitimate when the hook was proven OOM-killed" >&2
@@ -208,10 +212,10 @@ push_args="$(printf '%s' "$scrubbed" \
   | perl -0777 -ne 'while (/git\s+(?:-[^\s]+\s+)*push((?:(?!\s*(?:;|&&|\|\||\||\n)).)*)/gs) { print "$1\n" }')"
 if [ -n "$push_args" ]; then
   has_force=0
-  printf '%s' "$push_args" | grep -Eq -- '(--force([[:space:]=]|$)|--force-with-lease|[[:space:]]-f([[:space:]]|$))' && has_force=1
-  printf '%s' "$push_args" | grep -Eq '[[:space:]]\+[^[:space:]]*(main|master)' && has_force=1
+  grep -Eq -- '(--force([[:space:]=]|$)|--force-with-lease|[[:space:]]-f([[:space:]]|$))' <<<"$push_args" && has_force=1
+  grep -Eq '[[:space:]]\+[^[:space:]]*(main|master)' <<<"$push_args" && has_force=1
   if [ "$has_force" = 1 ] \
-     && printf '%s' "$push_args" | grep -Eq '([[:space:]:/+]|origin[[:space:]]+)(main|master)([[:space:]:]|$)'; then
+     && grep -Eq '([[:space:]:/+]|origin[[:space:]]+)(main|master)([[:space:]:]|$)' <<<"$push_args"; then
     block "force-pushing to main/master is reserved for the user (CLAUDE.md). Push a feature branch, or ask first."
   fi
 fi
@@ -219,9 +223,25 @@ fi
 # 3) Never stage/commit a real .env file (.env.example is fine). Catches
 # explicit .env references; blanket 'git add -A' that sweeps a .env is left to
 # project-level gitleaks/pre-commit, which this does not replace.
-if printf '%s' "$scrubbed" | grep -Eq 'git[[:space:]]+(add|commit|stage|rm)([[:space:]]|$)'; then
-  if printf '%s' "$scrubbed" | grep -Eq '(^|[[:space:]/=])\.env([[:space:]]|$)' \
-     || printf '%s' "$scrubbed" | grep -Eq '\.env\.(local|production|prod|development|dev|staging)'; then
+#
+# A pipeline that only READS is dropped first, so `grep KEY .env; git commit`
+# is not a commit of .env (#692). Dropped only when every command in it is a
+# listed reader and it writes nowhere but /dev/null; anything else stays and is
+# judged with the git command, because a name can reach git from outside its own
+# segment (`F=.env; git add $F`, `ls .env | xargs git add`, a `for` list).
+env_scope="$(printf '%s' "$scrubbed" | perl -0777 -ne '
+  my $reader = qr/^\s*(?:!\s+|if\s+)?(?:grep|egrep|fgrep|rg|ls|cat|head|tail|wc|test|\[|\[\[|stat|diff|git\s+(?:-C\s+\S+\s+)?(?:check-ignore|ls-files))(?=\s|$)/;
+  # A continued line is one command: split on it and the tail loses its head.
+  s/\\\n/ /g;
+  for my $part (split /(?:&&|\|\||;|\n)/) {
+    (my $bare = $part) =~ s/(?:\d|&)?>>?\s*(?:\/dev\/null(?=\s|$|\|)|&\d)//g;
+    my $reads = $bare !~ /[>`&]|\$\(|<\(/;
+    for my $cmd (split /\|/, $bare, -1) { $reads &&= $cmd =~ $reader; }
+    print $part, "\n" unless $reads;
+  }')" || env_scope="$scrubbed"
+if grep -Eq 'git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(add|commit|stage|rm)([[:space:]]|$)' <<<"$scrubbed"; then
+  if grep -Eq '(^|[[:space:]/=])\.env([[:space:])]|$)' <<<"$env_scope" \
+     || grep -Eq '\.env\.(local|production|prod|development|dev|staging)' <<<"$env_scope"; then
     block ".env files must never be committed — only .env.example is tracked (CLAUDE.md). Use 'vercel env pull' for local values."
   fi
 fi
@@ -242,7 +262,7 @@ fi
 # separator — so `echo git stash is repo-wide >> notes.md` is prose, not an
 # invocation. Reading a command out of running text is how a guard becomes
 # something to work around.
-if printf '%s' "$scrubbed" | grep -Eq '(^|[;&|]|^[[:space:]]*)[[:space:]]*git([[:space:]]+-[^[:space:]]+)*[[:space:]]+stash([[:space:]]|$)'; then
+if grep -Eq '(^|[;&|]|^[[:space:]]*)[[:space:]]*git([[:space:]]+-[^[:space:]]+)*[[:space:]]+stash([[:space:]]|$)' <<<"$scrubbed"; then
   stash_verb="$(printf '%s' "$scrubbed" \
     | perl -0777 -ne 'if (/git(?:\s+-\S+)*\s+stash\s*([a-z-]*)/) { print $1 }')"
   case "$stash_verb" in
@@ -310,19 +330,22 @@ fi
 # `g"i"t` / `re\set` into the word they spell. DOTCLAUDE_NO_PREFILTER=1 turns it off.
 discard_possible=1
 if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
-  _c=${cmd//[\"\'\\]/}
+  # `tr`, not a bash ${var//…}: that is quadratic, and a hook that times out judges nothing.
+  _c="$(tr -d "\"'\\\\" <<<"$cmd")"
   case "$_c" in
     *git*) case "$_c" in *checkout*|*restore*|*switch*|*reset*|*read-tree*|*clean*) ;; *) discard_possible=0 ;; esac ;;
     *) discard_possible=0 ;;
   esac
 fi
 discard_report=""
-[ "$discard_possible" = 1 ] && discard_report="$(GG_CMD="$cmd" GG_INPUT="$input" python3 - <<'PY' 2>/dev/null
+# The command and the payload arrive on fds 3 and 4: one environment variable is
+# capped at 128 KB, and past that the exec fails before anything is judged.
+[ "$discard_possible" = 1 ] && discard_report="$(python3 - 3<<<"$cmd" 4<<<"$input" <<'PY' 2>/dev/null
 import json, os, re, shlex, subprocess
 
-raw = os.environ.get("GG_CMD", "")
+raw = open(3, encoding="utf-8", errors="surrogateescape", newline="").read()
 try:
-    base = json.loads(os.environ.get("GG_INPUT", "{}")).get("cwd") or os.getcwd()
+    base = json.load(open(4, encoding="utf-8", errors="surrogateescape")).get("cwd") or os.getcwd()
 except Exception:
     base = os.getcwd()
 

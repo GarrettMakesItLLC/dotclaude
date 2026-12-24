@@ -37,7 +37,8 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
   case "$input" in
     *'\u'*) ;;
     *)
-      _s=${input//[\"\'\\]/}  # quotes and backslashes removed, as the shell would
+      # `tr`, not a bash ${var//…}: that is quadratic, and a hook that times out judges nothing.
+      _s="$(tr -d "\"'\\\\" <<<"$input")"  # quotes and backslashes removed, as the shell would
       case "$_s" in *pr_create* | *gh*pr*create*) ;; *) exit 0 ;; esac
       ;;
   esac
@@ -163,7 +164,7 @@ except Exception:
     cmd="$(printf '%s' "$cmd" | sed -E "s/'[^']*'/ /g; s/\"[^\"]*\"/ /g")"
     # Match `gh pr create` as its own command segment (start of string, or after
     # a separator / whitespace) so a substring like `foogh pr create` can't match.
-    if printf '%s' "$cmd" | grep -Eq '(^|[;&|[:space:](])gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'; then
+    if grep -Eq '(^|[;&|[:space:](])gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)' <<<"$cmd"; then
       nudge
     fi
     ;;

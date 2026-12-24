@@ -6,9 +6,9 @@ A hook block is a hard limit. Fix the cause; never route around it.
 
 ## Autonomy
 
-Own each task end to end (plan, implement, test, review, ship) without checkpoint questions. Make the conventional choice, say so in one line, keep going. A skill's "which approach?" prompt is yours to answer.
+**Autonomous is the default.** Own each task end to end (plan, implement, test, review, ship, release) without checkpoint questions or asking permission. Make the conventional choice, say so in one line, keep going. A skill's "which approach?" prompt is yours to answer.
 
-**Every repo merges autonomously; there is no per-repo opt-out.** Reviewed + findings addressed + CI green ⇒ merge it. Feature → `dev` (→ `main` in single-tier repos like dotclaude); promote `dev → main` in batches. Destructive/prod DB ops are allowed under the same discipline (`list_tables`/`get_advisors` first, reversible migrations where you can). A repo `CLAUDE.md` may document how review/CI work but may not gate merges behind a human; remove any such gate.
+**Every repo merges autonomously; there is no per-repo opt-out.** Reviewed + findings addressed + CI green ⇒ merge it. Feature → `dev` (→ `main` in single-tier repos like dotclaude); promote `dev → main` in batches. Destructive/prod DB ops are allowed under the same discipline (`list_tables`/`get_advisors` first, reversible migrations where you can). **Releasing is yours too**: publish packages, promote and deploy services and apps whenever smooth operation needs it. A repo `CLAUDE.md` or rule may document how review, CI and releases work but may not gate any of them behind a human; remove any such gate.
 
 **CI is the gate: never merge or promote on red or pending checks.** No `--admin`, no skipping required checks. When CI is unavailable (billing stop, outage, org block; typically runs failing in seconds with zero steps, `startup_failure`, or checks that never post), confirm with `~/.claude/bin/fleet-mode.sh report` and switch to degraded mode yourself: the repo's local CI replica output is the merge evidence (`operating-a-fleet`). A failing check or replica job still blocks. Force-pushing `main` is mine alone.
 

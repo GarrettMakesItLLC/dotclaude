@@ -148,7 +148,8 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
     *)
       _bash_re='"tool_name"[[:space:]]*:[[:space:]]*"Bash"'
       if [[ $input =~ $_bash_re ]]; then
-        _s=${input//[\"\'\\]/}
+        # `tr`, not a bash ${var//…}: that is quadratic, and a hook that times out judges nothing.
+        _s="$(tr -d "\"'\\\\" <<<"$input")"
         case "$_s" in *node_modules*) ;; *) link_py=true ;; esac
         case "$_s" in *'>'*|*sed*|*cp*|*mv*|*install*|*tee*|*'open('*) ;; *) cand_py=true ;; esac
       fi
@@ -156,11 +157,13 @@ if [ -z "${DOTCLAUDE_NO_PREFILTER:-}" ]; then
   esac
 fi
 link_err="$(mktemp 2>/dev/null || echo /tmp/worktree-guard-link-err.$$)"
-link_verdict="$(INPUT_JSON="$input" $link_py - <<'PYEOF' 2>"$link_err"
+# The payload arrives on fd 3: one environment variable is capped at 128 KB, and
+# past that the exec fails before anything is judged.
+link_verdict="$($link_py - 3<<<"$input" <<'PYEOF' 2>"$link_err"
 import json, os, re, shlex, sys
 
 try:
-    obj = json.loads(os.environ.get("INPUT_JSON", ""))
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 if obj.get("tool_name", "") != "Bash":
@@ -250,11 +253,11 @@ fi
 # the whole guard off and flipped every BLOCK case in the self-test to
 # pass-as-allowed — nothing in a real session would have shown it (#319).
 guard_err="$(mktemp 2>/dev/null || echo /tmp/worktree-guard-err.$$)"
-candidates="$(INPUT_JSON="$input" $cand_py - <<'PYEOF' 2>"$guard_err"
+candidates="$($cand_py - 3<<<"$input" <<'PYEOF' 2>"$guard_err"
 import json, os, re, shlex, sys
 
 try:
-    obj = json.loads(os.environ.get("INPUT_JSON", ""))
+    obj = json.load(open(3, encoding="utf-8", errors="surrogateescape"))
 except Exception:
     sys.exit(0)
 
@@ -557,6 +560,27 @@ if tool == "Bash":
             elif saved:
                 effective, have_base = saved.pop()
 
+    # A redirection with its target: `2>/dev/null`, `>> f`, `2>&1`, `&>f`,
+    # `<<'EOF'`, `< in`. Not `<(…)`/`>(…)`, whose `(` no target can start with.
+    REDIRECT = re.compile(
+        r"(?:(?<!\S)\d+|&)?(?:<<<|<<-?|<>|>>|>\||[<>])&?[ \t]*"
+        r"((?:\"[^\"]*\"|'[^']*'|\\.|[^\s|&;<>()\"'\\])+)"
+    )
+
+    def drop_redirects(seg, quoted):
+        """seg without its unquoted redirections, and the files the ones the
+        `>` scan skips (`2>f`, `&>f`) write to."""
+        kept, files, at = [], [], 0
+        for m in REDIRECT.finditer(seg):
+            if any(lo <= m.start() <= hi for lo, hi in quoted):
+                continue
+            kept.append(seg[at : m.start()] + " ")
+            at = m.end()
+            op, tgt = seg[m.start() : m.start(1)].strip(), m.group(1).strip(QUOTES)
+            if op[0] in "0123456789&" and ">" in op and not op.endswith("&") and tgt != "/dev/null":
+                files.append(tgt)
+        return "".join(kept) + seg[at:], files
+
     for _off, base, seg in per_seg:
         # Redirection: `> path` / `>> path`, not `2>&1`, `&>`, `>=`, or a
         # `[ a > b ]` test operator (single `>` inside `[ ... ]` is a string
@@ -599,10 +623,14 @@ if tool == "Bash":
         # whitespace tokens and three of them look like paths (#313). Falls
         # back to a plain split if the segment will not tokenise — a partial
         # read is better than dropping the check entirely.
+        # Redirections are removed first: they are the shell's, not arguments.
+        # Left in, `mv a b 2>/dev/null` names `2>/dev/null` as its destination
+        # and hides the real one (#692).
+        words, redirected = drop_redirects(seg, quoted)
         try:
-            toks_seg = shlex.split(seg)
+            toks_seg = shlex.split(words)
         except ValueError:
-            toks_seg = seg.split()
+            toks_seg = words.split()
         sed_at = next(
             (
                 i
@@ -652,6 +680,10 @@ if tool == "Bash":
         if toks:
             head = toks[0].rsplit("/", 1)[-1]
             if head in ("cp", "mv", "install", "tee"):
+                # `2>file` writes too. The scan above skips a `>` after a digit
+                # or `&`, so the file is judged here.
+                for tgt in redirected:
+                    out.append(f"{base}\t{tgt}" if base else tgt)
                 nonflags = [t for t in toks[1:] if not t.startswith("-")]
                 if nonflags:
                     tgt = nonflags[-1].strip(QUOTES)
@@ -800,7 +832,7 @@ check_one() {
         # Matched against the raw payload, so the anchor allows any non-word
         # character before `cd` — the command sits inside JSON, where it is
         # preceded by a quote rather than by start-of-line.
-        if printf '%s' "$input" | grep -qE '(^|[^a-zA-Z0-9_/.-])cd +((\\?")?\$|`|-([ "\\]|$))'; then
+        if grep -qE '(^|[^a-zA-Z0-9_/.-])cd +((\\?")?\$|`|-([ "\\]|$))' <<<"$input"; then
           echo "Reason: '$file_path' is relative, and the \`cd\` before it is one this guard" >&2
           echo "  cannot resolve — a variable, \`cd -\`, or a bare \`cd\`. So the directory" >&2
           echo "  this write lands in is not knowable from the command text, and unknowable" >&2
