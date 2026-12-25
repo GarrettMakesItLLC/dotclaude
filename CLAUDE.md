@@ -86,7 +86,7 @@ Don't hand-maintain a second copy of what code already defines — generate deri
 
 Conventions live in `~/.claude/rules/*.md`, path-scoped. A rule that repeats across 3+ repos gets hoisted into a rule file.
 
-Prefer configured MCPs over WebFetch/WebSearch/shell: Supabase (`list_tables` before schema changes, `get_logs` + `get_advisors` before debugging), Prisma, Playwright, Vercel, Railway, Sentry, `github-rest` (every GitHub write), Notion, Gmail/Calendar/Drive, PubMed, Spotify. Roster and per-machine auth: `~/dotclaude/integrations.md`.
+Prefer configured MCPs over WebFetch/WebSearch/shell: Supabase (`list_tables` before schema changes, `get_logs` + `get_advisors` before debugging), Playwright, Vercel, Railway, Sentry, `github-rest` (every GitHub write), Notion, Gmail/Calendar/Drive, PubMed, Spotify. Roster and per-machine auth: `~/dotclaude/integrations.md`.
 
 Durable cross-repo knowledge — what was decided, what was learned, what is load-bearing — goes in the knowledge base: `~/dotclaude/docs/knowledge-base.md`, synced with `~/.claude/bin/kb-sync.sh`. Reaching a session on another machine, and which account a machine runs as, go through the agent gateway: `~/dotclaude/docs/agent-gateway.md`.
 

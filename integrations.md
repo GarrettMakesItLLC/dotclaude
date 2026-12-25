@@ -39,16 +39,14 @@ globally so the reference resolves.
 | `operations@knowledge-work-plugins` | RedThreadEvents (`.claude/skills/producing-an-event`) |
 | `hyperframes@claude-plugins-official` | MuscleBuddy (`scripts/marketing/youtube/kit`) |
 | `legal@knowledge-work-plugins` | no repo references it |
-| `marketing-skills@marketingskills` | no repo references it |
 
 A repo that enables `small-business` gets its `canva` connector beside the global
 `canva` plugin's.
 
 ### MCP servers and permissions
 
-- `deniedMcpServers` in `settings.json` switches off a single plugin server
-  without disabling its plugin: `plugin:prisma:Prisma-Local` stalls session start,
-  while `Prisma-Remote` stays.
+- `deniedMcpServers` in `settings.json` keeps `plugin:prisma:Prisma-Local`, which stalls
+  session start, off in any project that enables the `prisma` plugin.
 - Railway is served by the `railway` plugin only; `bootstrap.sh` removes a
   hand-registered `railway` server once the plugin's is connected.
 - `permissions.deny` holds exact force-push-to-`main` and `rm -rf` of `/` and `~`
@@ -72,17 +70,14 @@ the reason each stays out is the rule for anything like it:
 | `feature-dev` | Its workflow duplicates `finishing-work`, and competing process skills make the chosen path non-deterministic. |
 | `claude-code-setup`, `hookify`, `mcp-server-dev` | One-shot authoring tools, not per-turn context. Install for the session that needs one (`/plugin install <name>@claude-plugins-official`), then remove it. |
 | `remember` (Digital-Process-Tools) | Duplicates Claude Code's built-in cross-session auto-memory (`~/.claude/projects/*/memory/`), and runs its own hook-driven session-capture/compression pipeline with full shell privileges and an optional git-push backup — no benefit over the built-in system to justify that surface. |
+| `prisma` | Schema and migration work goes through the Prisma CLI, and production data through the Supabase tools. Its local server stalls session start and its remote one had no calls in five weeks. |
+| `ui-ux-pro-max` | No use in five weeks. `impeccable` covers design work and `dataviz` covers charts. |
+| `marketing-skills` (coreyhaines31) | About 50 skill descriptions in every session, and no repo uses them. |
 | `frontend-design` (Anthropic) | Overlapped by `impeccable`, which covers the same aesthetic-direction ground plus a deeper audit/critique/polish/harden command set, dedicated review agents, and an anti-pattern detector — the actual ask (bring existing product UI to production-grade, not just greenfield direction). One design skill, not two. |
-
-`ui-ux-pro-max` breaks the "one design skill" rule deliberately: it's a searchable reference database (styles/palettes/font pairings/chart types per stack), not a critique workflow, so it composes with `impeccable` instead of overlapping it — `impeccable` judges and fixes, `ui-ux-pro-max` supplies the reference material it judges against.
 
 ### Third-party marketplaces
 
-Five marketplaces outside `claude-plugins-official` are declared, each because it fills a gap the official set doesn't: `impeccable` (design critique/polish), `ui-ux-pro-max` (design reference database), `marketingskills`, `knowledge-work-plugins` (business operations), and `upload-post` (social publishing workflows).
-
-**`marketing-skills` (`coreyhaines31/marketingskills`, MIT)** — ~50 skills across CRO, copywriting, paid ads, ad creative, SEO and AI SEO, programmatic SEO, site architecture, schema, analytics, attribution, lifecycle and cold email, SMS, pricing, offers, paywalls, onboarding, signup, churn prevention, referrals, PR, launches, and customer research. Enabled because the whole marketing and growth axis had no coverage in this config at all: `running-an-audit` can now *find* an ads/conversion or GEO problem, and nothing here knew how to fix one.
-
-It is the largest single addition to the skill listing, which is the cost — its descriptions load at session start like any plugin's. Accepted because the alternative is the same content re-derived per session from a model's priors, which is exactly the AI-slop failure `avoiding-ai-slop` exists to prevent. Where its skills and this config's rules disagree, this config wins: `avoiding-ai-slop` governs drafted prose, `content-drafting` governs the four product repos' content pipeline, and `legal-compliance.md`'s substantiation bar governs any comparative or performance claim before it is published.
+Three marketplaces outside `claude-plugins-official` are declared, each because it fills a gap the official set doesn't: `impeccable` (design critique/polish), `knowledge-work-plugins` (business operations), and `upload-post` (social publishing workflows).
 
 **`knowledge-work-plugins` (`anthropics/knowledge-work-plugins`, Apache-2.0)** — first-party Anthropic marketplace; three of its plugins are used, per project:
 
@@ -114,7 +109,6 @@ machine. Plugins not listed ship skills only.
 | MCP | Plugin | Auth |
 |-----|--------|------|
 | Supabase | `supabase` | OAuth — `mcp__plugin_supabase_supabase__authenticate` |
-| Prisma | `prisma` | OAuth — `mcp__plugin_prisma_Prisma-Remote__authenticate` |
 | Railway | `railway` | OAuth — `mcp__plugin_railway_railway__*` (read-only ops allowlisted in `settings.json`) |
 | Vercel | `vercel` | OAuth — deployments, build/runtime logs, projects |
 | Sentry | `sentry` | OAuth (Sentry account) |
