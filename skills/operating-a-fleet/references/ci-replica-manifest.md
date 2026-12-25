@@ -34,7 +34,8 @@ A runner starts from an empty environment, so a job does too. It gets these name
 them set, then the manifest's `env`; every other variable and exported shell function is removed.
 
 - `PATH HOME USER LOGNAME SHELL LANG LC_* TERM TMPDIR XDG_*`
-- `NVM_DIR ANDROID_* JAVA_HOME`
+- `NVM_DIR ANDROID_* JAVA_HOME`, and `LD_LIBRARY_PATH`: a box without root keeps there the shared
+  libraries a runner installs system-wide, and Chromium does not start without them
 - `NODE_AUTH_TOKEN GH_TOKEN GITHUB_TOKEN`
 - `CI_REPLICA_BASE`
 - `with-check-lock.sh`'s `CHECK_*` knobs, bare or under a repo's `envPrefix`, and the lease names
