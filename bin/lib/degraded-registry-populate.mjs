@@ -46,7 +46,12 @@ const STORE = process.env.GMI_REGISTRY_STORE;
 const STATE = process.env.GMI_REGISTRY_STATE || path.join(HOME, '.local/state/gmi-registry');
 const PORT = process.env.GMI_REGISTRY_PORT || '4873';
 const GITHUB = (process.env.GMI_PACKAGES_METADATA_URL || 'https://npm.pkg.github.com').replace(/\/+$/, '');
-const PLATFORM = process.env.GMI_PLATFORM_DIR || path.join(HOME, 'workspace/platform');
+// The checkout sits directly under ~/workspace on one machine and in Tools/ on the other.
+const PLATFORM_CANDIDATES = ['workspace/platform', 'workspace/Tools/platform'].map((d) => path.join(HOME, d));
+const PLATFORM =
+  process.env.GMI_PLATFORM_DIR ||
+  PLATFORM_CANDIDATES.find((d) => existsSync(path.join(d, 'packages'))) ||
+  PLATFORM_CANDIDATES[0];
 
 function die(msg) {
   console.error(`degraded-registry: ${msg}`);

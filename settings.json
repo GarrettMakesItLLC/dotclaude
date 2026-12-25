@@ -269,7 +269,7 @@
     "vercel@claude-plugins-official": true,
     "railway@claude-plugins-official": true,
     "supabase@claude-plugins-official": true,
-    "prisma@claude-plugins-official": true,
+    "prisma@claude-plugins-official": false,
     "playwright@claude-plugins-official": false,
     "sentry@claude-plugins-official": true,
     "superpowers@claude-plugins-official": false,
@@ -280,7 +280,6 @@
     "context7@claude-plugins-official": true,
     "chrome-devtools-mcp@claude-plugins-official": false,
     "impeccable@impeccable": true,
-    "ui-ux-pro-max@ui-ux-pro-max-skill": true,
     "upload-post@upload-post": true,
     "canva@claude-plugins-official": true
   },
@@ -295,18 +294,6 @@
       "source": {
         "source": "github",
         "repo": "pbakaus/impeccable"
-      }
-    },
-    "ui-ux-pro-max-skill": {
-      "source": {
-        "source": "github",
-        "repo": "nextlevelbuilder/ui-ux-pro-max-skill"
-      }
-    },
-    "marketingskills": {
-      "source": {
-        "source": "github",
-        "repo": "coreyhaines31/marketingskills"
       }
     },
     "knowledge-work-plugins": {
