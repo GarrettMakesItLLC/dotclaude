@@ -399,7 +399,9 @@ fi
 job_env_name_allowed() {
   case "$1" in
     PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_*|TERM|TMPDIR|XDG_*) return 0 ;;
-    NVM_DIR|ANDROID_*|JAVA_HOME) return 0 ;;
+    # LD_LIBRARY_PATH: where a box without root keeps the shared libraries a runner
+    # installs system-wide. Chromium does not start without them.
+    NVM_DIR|ANDROID_*|JAVA_HOME|LD_LIBRARY_PATH) return 0 ;;
     NODE_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN|CI_REPLICA_BASE) return 0 ;;
     FLEET_HOLDER|FLEET_LEASE_REF_PREFIX|FLEET_LEASE_REPO|FLEET_LEASE_TTL|SANDBOX_LEASE_HOLDER) return 0 ;;
   esac

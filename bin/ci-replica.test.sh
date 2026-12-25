@@ -118,8 +118,9 @@ BASH_ENV="$TMP/profile" run '{"version":1,"jobs":[{"name":"a",'"$HIDDEN"'}]}'
 [ "$RC" = 0 ] && ok "BASH_ENV does not re-source a profile into a job" || bad "profile re-sourced: rc=$RC $OUT"
 # shellcheck disable=SC2016  # expanded by the job's shell
 NODE_AUTH_TOKEN=n GH_TOKEN=g GITHUB_TOKEN=h ANDROID_HOME=/a JAVA_HOME=/j NVM_DIR=/n LC_ALL=C XDG_CACHE_HOME=/x \
+  LD_LIBRARY_PATH=/l \
   CHECK_SLOTS=1 MB_CHECK_LOCK_HELD=1 FLEET_HOLDER=f SANDBOX_LEASE_HOLDER=s \
-  run '{"version":1,"jobs":[{"name":"a","commands":["test -n \"$PATH\" && test -n \"$HOME\"","test \"$NODE_AUTH_TOKEN$GH_TOKEN$GITHUB_TOKEN$ANDROID_HOME$JAVA_HOME$NVM_DIR$LC_ALL$XDG_CACHE_HOME\" = ngh/a/j/nC/x","test \"$CHECK_SLOTS$MB_CHECK_LOCK_HELD$FLEET_HOLDER$SANDBOX_LEASE_HOLDER\" = 11fs"]}]}'
+  run '{"version":1,"jobs":[{"name":"a","commands":["test -n \"$PATH\" && test -n \"$HOME\"","test \"$NODE_AUTH_TOKEN$GH_TOKEN$GITHUB_TOKEN$ANDROID_HOME$JAVA_HOME$NVM_DIR$LC_ALL$XDG_CACHE_HOME$LD_LIBRARY_PATH\" = ngh/a/j/nC/x/l","test \"$CHECK_SLOTS$MB_CHECK_LOCK_HELD$FLEET_HOLDER$SANDBOX_LEASE_HOLDER\" = 11fs"]}]}'
 [ "$RC" = 0 ] && ok "toolchain, package-token, lock and lease variables pass" || bad "allow-list: rc=$RC $OUT"
 cir_leak() { :; }; export -f cir_leak
 run '{"version":1,"jobs":[{"name":"a","commands":["! type cir_leak 2>/dev/null","test \"$(env | grep -c BASH_FUNC_)\" = 0"]}]}'
