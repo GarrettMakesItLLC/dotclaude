@@ -230,6 +230,14 @@ if [ "$strategy" = install ]; then
     done
   fi
 
+  # The degraded mirror's `replace-registry-host=always` also rewrites a lockfile's
+  # `file:` entries, so a repo that vendors its packages would ask the mirror for
+  # them. Such a repo has nothing on GitHub Packages for the setting to redirect.
+  if grep -q '"resolved": "file:' "$target/package-lock.json" 2>/dev/null \
+    && ! grep -q '"resolved": "https://npm.pkg.github.com/' "$target/package-lock.json"; then
+    export npm_config_replace_registry_host=never
+  fi
+
   # A leftover workspace link farm makes npm abort with EEXIST on its own links.
   [ -z "$scope" ] || rm -rf "${target:?}/node_modules/$scope"
 
