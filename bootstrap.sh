@@ -415,41 +415,6 @@ if command -v claude >/dev/null 2>&1; then
 fi
 
 # --------------------------------------------------------------------------
-# Retired tools: Serena and Graphify showed no measured advantage over rg/Read
-# and are no longer installed. Every bootstrap removes what an earlier one put
-# on this machine. Idempotent, and silent when nothing is left to remove.
-# --------------------------------------------------------------------------
-if command -v pip >/dev/null 2>&1; then
-  for pkg in serena-agent graphifyy; do
-    if pip show "$pkg" >/dev/null 2>&1; then
-      echo "→ Removing retired pip package: $pkg"
-      pip uninstall -y "$pkg" >/dev/null || echo "  WARNING: could not uninstall $pkg — run \`pip uninstall $pkg\`" >&2
-    fi
-  done
-fi
-if command -v claude >/dev/null 2>&1 && claude plugin list 2>/dev/null | grep -q "serena@"; then
-  echo "→ Removing retired plugin: serena"
-  claude plugin uninstall serena@claude-plugins-official || echo "  WARNING: could not remove the serena plugin — run \`claude plugin uninstall serena@claude-plugins-official\`" >&2
-fi
-if command -v uv >/dev/null 2>&1; then
-  retired_installed="$(uv tool list 2>/dev/null || true)"
-  for pkg in serena-agent graphifyy; do
-    if grep -q "^$pkg " <<<"$retired_installed"; then
-      echo "→ Removing retired tool: $pkg"
-      uv tool uninstall "$pkg" || echo "  WARNING: could not uninstall $pkg — run \`uv tool uninstall $pkg\`" >&2
-    fi
-  done
-fi
-if command -v claude >/dev/null 2>&1 && claude mcp get serena >/dev/null 2>&1; then
-  echo "→ Removing retired MCP: serena"
-  claude mcp remove serena || echo "  WARNING: could not remove the serena MCP — run \`claude mcp remove serena\`" >&2
-fi
-if [ -e "$CLAUDE_DIR/skills/graphify" ] || [ -L "$CLAUDE_DIR/skills/graphify" ]; then
-  echo "→ Removing retired skill: graphify"
-  rm -rf "$CLAUDE_DIR/skills/graphify"
-fi
-
-# --------------------------------------------------------------------------
 # Railway has one MCP server: the `railway` plugin's. A hand-registered
 # user-scope `railway` (`railway mcp`) duplicates it. It is removed only once the
 # plugin's server is connected, so a machine is never left with neither.
