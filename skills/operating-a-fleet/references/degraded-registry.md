@@ -47,6 +47,19 @@ box's `~/.npmrc` changes. With the switch on, `npm ci` needs no `NODE_AUTH_TOKEN
 `hooks/npm-install-guard.sh` stops demanding one for `npm ci`. Lockfile writers still read the
 scope's packuments from GitHub, so for them the guard still checks the token.
 
+### A repo that vendors its packages
+
+`always` rewrites a lockfile's `file:vendor/….tgz` entries as well, and the install fails: a 404 from
+the mirror on npm 10, `ENOENT` on npm 12. `bin/setup-worktree.sh` turns the setting off for a lockfile
+that has `file:` tarballs and nothing on GitHub Packages. For an install by hand:
+
+```bash
+npm ci --replace-registry-host=never
+```
+
+Committing `replace-registry-host=never` to that repo's own `.npmrc`, which outranks `~/.npmrc`, covers
+every install there.
+
 ### A replica run without the switch
 
 `on` changes installs for every session on the box. To route one replica run instead, start the mirror

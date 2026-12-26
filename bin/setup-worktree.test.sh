@@ -52,6 +52,7 @@ echo 'DATABASE_URL=live' >"$R/.env"
 cat >"$R/install-stub.sh" <<'S'
 if [ -f "$MAIN_TREE/FAIL_ONCE" ]; then rm -f "$MAIN_TREE/FAIL_ONCE"; exit 1; fi
 echo "held=${CHECK_LOCK_HELD:-} token=${NODE_AUTH_TOKEN:-}" >>"$MAIN_TREE/install.log"
+echo "${npm_config_replace_registry_host:-unset}" >"$MAIN_TREE/replace-host.log"
 if [ -n "${NPM_CONFIG_USERCONFIG:-}" ]; then
   { grep -c '^allow-scripts' "$NPM_CONFIG_USERCONFIG" || true; grep -c '^//npm.pkg.github.com/:_authToken' "$NPM_CONFIG_USERCONFIG" || true; } | paste -sd' ' >"$MAIN_TREE/npmrc.log"
   echo "$NPM_CONFIG_USERCONFIG" >"$MAIN_TREE/npmrc.path"
@@ -83,6 +84,17 @@ run "$W"
 rm -f "$HOME/.npmrc" "$R/npmrc.log"
 rm -rf "$W/node_modules"; run "$W"
 [ "$RC" = 0 ] && [ ! -e "$R/npmrc.log" ] && ok "no allow-scripts: userconfig left alone" || bad "plain: rc=$RC"
+
+# A lockfile of vendored tarballs must not be rewritten onto the degraded mirror (#706); one with
+# GitHub Packages pins needs the rewrite.
+lock_line='"resolved": "file:vendor/gmi/x-1.0.0.tgz"'
+echo "{ $lock_line }" >"$W/package-lock.json"
+rm -rf "$W/node_modules"; run "$W"
+[ "$RC" = 0 ] && [ "$(cat "$R/replace-host.log")" = never ] && ok "a vendored lockfile installs with host rewriting off" || bad "vendored: rc=$RC $(cat "$R/replace-host.log") $OUT"
+echo '{ "resolved": "https://npm.pkg.github.com/download/@garrettmakesitllc/x/1.0.0/0" }' >>"$W/package-lock.json"
+rm -rf "$W/node_modules"; run "$W"
+[ "$RC" = 0 ] && [ "$(cat "$R/replace-host.log")" = unset ] && ok "a lockfile with GitHub Packages pins keeps it" || bad "mixed: rc=$RC $(cat "$R/replace-host.log") $OUT"
+rm -f "$W/package-lock.json"
 
 touch "$R/FAIL_ONCE"; : >"$R/install.log"
 run "$W"
