@@ -99,7 +99,8 @@
 # nothing.
 #
 # --method defaults to `merge` for a promotion (head is a trunk — dev, develop,
-# staging, release/* — and base is main, master, production or release/*) and to
+# staging, release/* — or an integration/* branch, and base is main, master,
+# production or release/*) and to
 # `squash` for everything else. A squash onto main leaves it sharing no history
 # with dev, so the next promotion conflicts on every file both sides touched. An
 # explicit --method always wins.
@@ -278,7 +279,8 @@ state="$(jq -r .state <<<"$pr_json")"
 if [ -z "$METHOD" ]; then
   case "$head_ref:$base_ref" in
     dev:main|dev:master|dev:production|dev:release/*|develop:main|develop:master|develop:production|develop:release/*|\
-    staging:main|staging:master|staging:production|release/*:main|release/*:master|release/*:production) METHOD=merge ;;
+    staging:main|staging:master|staging:production|release/*:main|release/*:master|release/*:production|\
+    integration/*:main|integration/*:master|integration/*:production|integration/*:release/*) METHOD=merge ;;
     *) METHOD=squash ;;
   esac
   echo "fleet-merge: merge method $METHOD (default for $head_ref -> $base_ref; --method overrides)"
