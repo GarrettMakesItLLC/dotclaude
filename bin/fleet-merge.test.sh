@@ -334,7 +334,7 @@ runref() {  # runref <head-ref> <base-ref> [args...]
     "$FM" 7 --repo o/r --verdict "$TMP/verdict.json" "$@" 2>&1)"; RC=$?
 }
 verdict '.'
-for c in 'dev main merge' 'release/1.2 main merge' 'dev release/1.2 merge' 'feat/x dev squash' 'feat/x main squash' 'wave/1 dev squash'; do
+for c in 'dev main merge' 'release/1.2 main merge' 'dev release/1.2 merge' 'integration/2026-12-27-w5 main merge' 'integration/w5 release/1.2 merge' 'integration/w5 dev squash' 'feat/x dev squash' 'feat/x main squash' 'wave/1 dev squash'; do
   set -- $c; runref "$1" "$2"
   [ "$RC" = 0 ] && [ "$(method_of)" = "merge_method=$3" ] && ok "$1 -> $2 defaults to $3" || bad "$1 -> $2: rc=$RC $(method_of) $OUT"
 done
