@@ -20,7 +20,7 @@ trap 'rm -rf "$TMP"' EXIT
 # rather than assuming it exists the instant the hook process exits — that is
 # the exact synchronous assumption #408 removes.
 wait_for() {
-  local file="$1" tries=100
+  local file="$1" tries=1200
   while [ ! -f "$file" ] && [ "$tries" -gt 0 ]; do
     sleep 0.05
     tries=$((tries - 1))
@@ -151,25 +151,22 @@ printf 'not json' | "$HOOK" >/dev/null 2>&1
 # and it names the log/rc-marker location it detached into.
 SLOW="$TMP/slow"
 mkdir -p "$SLOW/bin" "$SLOW/.worktrees/wt"
-cat > "$SLOW/bin/setup-worktree.sh" <<'EOF'
+cat > "$SLOW/bin/setup-worktree.sh" <<EOF
 #!/usr/bin/env bash
-sleep 5
+# Runs until the test has seen the hook return, or 20 s if the hook waits for it.
+for _ in \$(seq 1 100); do [ -e "$TMP/slow-release" ] && break; sleep 0.2; done
 printf 'done\n'
 exit 0
 EOF
 chmod +x "$SLOW/bin/setup-worktree.sh"
 
-start="$(date +%s)"
 out="$(CLAUDE_PROJECT_DIR="$SLOW" python3 -c '
 import json,sys
 print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))
 ' "git worktree add .worktrees/wt -b feat/slow" \
   | CLAUDE_PROJECT_DIR="$SLOW" "$HOOK" 2>&1)"
 slow_got=$?
-elapsed=$(( $(date +%s) - start ))
 [ "$slow_got" = 0 ] || { echo "FAIL (slow script): hook exited $slow_got"; fail=1; }
-[ "$elapsed" -lt 3 ] \
-  || { echo "FAIL (slow script): hook took ${elapsed}s to return — it must never wait on the priming script"; fail=1; }
 log_path="$(printf '%s' "$out" | python3 -c '
 import json, sys
 try:
@@ -183,6 +180,9 @@ for line in ctx.splitlines():
 [ -n "$log_path" ] || { echo "FAIL (slow script): hook did not name a log path: $out"; fail=1; }
 rc_path="$(printf '%s' "$log_path" | sed 's/worktree-bootstrap\.log$/worktree-bootstrap.rc/')"
 if [ -n "$log_path" ]; then
+  [ ! -e "$rc_path" ] \
+    || { echo "FAIL (slow script): the hook returned only after the priming script finished"; fail=1; }
+  touch "$TMP/slow-release"
   wait_for "$rc_path" || { echo "FAIL (slow script): rc marker never appeared at $rc_path"; fail=1; }
   [ "$(cat "$rc_path" 2>/dev/null)" = 0 ] \
     || { echo "FAIL (slow script): rc marker did not read 0: $(cat "$rc_path" 2>/dev/null)"; fail=1; }
@@ -362,7 +362,7 @@ import json,sys
 print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))
 ' "git worktree add -b feat/a .worktrees/a origin/dev; git worktree add -b feat/b .worktrees/b origin/dev" "$D" \
   | CLAUDE_PROJECT_DIR="$D" "$HOOK" >/dev/null 2>&1
-for _ in $(seq 1 100); do
+for _ in $(seq 1 1200); do
   [ "$(grep -c . "$TMP/two-record" 2>/dev/null || true)" -ge 2 ] && break
   sleep 0.05
 done
@@ -378,7 +378,8 @@ git -C "$E" config user.email t@t; git -C "$E" config user.name t
 cat > "$E/bin/setup-worktree.sh" <<EOF
 #!/usr/bin/env bash
 echo run >> "$TMP/e-record"
-sleep 1
+# Still running when the second trigger fires, however slow the box is.
+for _ in \$(seq 1 300); do [ -e "$TMP/e-release" ] && break; sleep 0.2; done
 EOF
 chmod +x "$E/bin/setup-worktree.sh"
 echo x > "$E/f"; git -C "$E" add -A; git -C "$E" commit --quiet -m init
@@ -391,6 +392,7 @@ print(json.dumps({"hook_event_name":sys.argv[2],"tool_name":"Bash","cwd":sys.arg
 }
 first="$(fire PostToolUseFailure)"
 second="$(fire PostToolUse)"
+touch "$TMP/e-release"
 grep -q '"PostToolUseFailure"' <<<"$first" && grep -q "priming $E/.worktrees/w" <<<"$first" \
   || { echo "FAIL (#639): a failed call did not prime its worktree: $first"; fail=1; }
 [ -z "$second" ] || { echo "FAIL (#642): a second trigger primed again: $second"; fail=1; }
