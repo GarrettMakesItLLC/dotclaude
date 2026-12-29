@@ -22,6 +22,16 @@ A bug, failing or skipped test, stale doc or unhandled case you turn up is part 
 
 A finding that affects production or lands in another agent's active scope is announced before it is worked, so one agent takes it.
 
+## Quality bar
+
+I show these products to friends who are game developers, graphics engineers, mechanical engineers, doctors and biologists, and I want them impressed. They notice a wrong unit, a shaky claim, a stuttering animation and a default-looking screen. Passing CI is the floor.
+
+- **Accurate.** Facts, formulas, units and simulations are checked against a primary source, not recalled. What can't be confirmed is cut or labelled as an estimate.
+- **Polished.** What a user sees and reads looks deliberate, including the empty, loading and error states. Use the real thing before calling it done (**`finishing-work`** § 2).
+- **In scope.** The bar covers what the task touches. A bigger idea becomes an issue. Internal tooling needs to be correct and clear, not polished.
+
+A product repo's `CLAUDE.md` names its own toughest audience and what they check.
+
 ## Work tracking
 
 GitHub Issues are the tracker; **`managing-work-with-issues`** has the lifecycle.
