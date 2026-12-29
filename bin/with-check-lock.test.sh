@@ -450,10 +450,12 @@ inrepo rb env BB_CHECK_SLOTS=1 CHECK_TIMEOUT=30 "$LOCK" touch "$TMP/bb-ran" >/de
 wait "$hp"
 prefixed=("$BOX"/aa-* "$BOX"/bb-*)
 [ -e "${prefixed[0]}" ] || [ -e "${prefixed[1]}" ] && bad "prefixed lock files in the box dir: $(ls "$BOX")" || ok "no per-prefix lock files in the box dir"
-inrepo ra "$LOCK" --writer sleep 2 >/dev/null 2>&1 & wp=$!
+# The install lasts until the reader has given up, so a slow box cannot let it finish first.
+# shellcheck disable=SC2016  # expanded by the inner sh
+inrepo ra "$LOCK" --writer sh -c 'i=0; until [ -e "$0" ] || [ "$i" -ge 600 ]; do sleep 0.2; i=$((i+1)); done' "$TMP/reader-done" >/dev/null 2>&1 & wp=$!
 wait_for "$BOX/check.gate.info"; sleep 0.3
 out="$(inrepo rb env CHECK_TIMEOUT=1 "$LOCK" touch "$TMP/bb-during-install" 2>&1)"; rc=$?
-wait "$wp"
+touch "$TMP/reader-done"; wait "$wp"
 [ "$rc" = 75 ] && [ ! -e "$TMP/bb-during-install" ] && ok "repo AA's install excludes repo BB's reader" || bad "rc=$rc $out"
 
 echo "with-check-lock: a writer that gives up names the holder, not itself or an absent record"

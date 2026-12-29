@@ -124,8 +124,11 @@ done
 # Judging stays linear: a payload near 1 MB finishes far inside the hook timeout.
 payload 900 "echo x > $R/a.txt; git push; npx prisma migrate dev; gh pr create" >"$TMP/p.json"
 for hook in git-guard worktree-guard db-push-guard verify-reminder secret-read-guard; do
-  timeout 45 "$HERE/$hook.sh" <"$TMP/p.json" >/dev/null 2>&1
-  [ $? != 124 ] || bad "$hook took over 45 s on a 900 KB command"
+  # CPU time, not wall clock: a loaded box stretches the latter without the hook doing more work.
+  cpu="$( { TIMEFORMAT='%U %S'; time timeout 600 "$HERE/$hook.sh" <"$TMP/p.json" >/dev/null 2>&1; echo "rc $?" >&3; } 3>"$TMP/rc" 2>&1)"
+  [ "$(cat "$TMP/rc")" != "rc 124" ] || bad "$hook did not finish a 900 KB command in 600 s"
+  awk -v t="$cpu" 'BEGIN { split(t, p, " "); exit !(t != "" && p[1] + p[2] <= 45) }' \
+    || bad "$hook used ${cpu:-unknown} s of CPU on a 900 KB command (limit 45)"
 done
 
 token="ghp_$(printf 'A%.0s' $(seq 1 36))"
